@@ -13,7 +13,7 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   };
   require(input && input.version === 1, 'Unsupported corpus version');
   const works = records(input.works, 'work');
-  const concepts = records(input.concepts, 'concept');
+  const concepts = records(input.concepts, 'concept', true);
   const passages = records(input.passages, 'passage');
   const relationships = records(input.relationships, 'relationship', true);
   for (const work of works.values()) {

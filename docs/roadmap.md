@@ -4,8 +4,8 @@ The foundations are documented and the Sivananda acquisition pipeline has run on
 
 | Milestone | Status | Exit gate |
 |---|---|---|
-| 0. Foundations | In review | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
-| 1. First vertical slice (development prototype) | Acquisition working; import and reader pending | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
+| 0. Foundations | Complete | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
+| 1. First vertical slice (development prototype) | Acquisition and synthetic reader merged; real corpus compiler in review | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
 | 2. Sivananda catalogue and pilot (first public reader release) | Initial catalogue and local pilot complete; reader pending | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection available through authorised free downloads or cleared bundled editions, reviewed links and source navigation |
 | 3. Study and inquiry | Planned | Cross-book comparison, Sanskrit aliases, guided reading; optional AI answers cite source spans and abstain when evidence is insufficient |
 | 4. Wider Hindu collections | Planned | Add authorised Gita and Upanishadic material; preserve edition, tradition, language and interpretation boundaries |
@@ -15,7 +15,7 @@ Milestone 1 is for development and demonstration, not a public reader release. M
 
 ## Next engineering increment
 
-Use the acquired HTML and EPUB editions to test passage extraction alongside the original PDFs. The [acquisition notes](sivananda-acquisition.md) record measured coverage and gaps.
+Compile English EPUB and HTML editions into private per-edition reader packs; verify on the laptop before marking complete. Defer PDF/MOBI/OCR and non-English processing. See [compiler instructions](sivananda-compiler.md). The [acquisition notes](sivananda-acquisition.md) record measured coverage and gaps.
 
 Select the simplest stack after a small experiment with representative documents. Prefer local files or SQLite/full-text search before introducing servers or graph databases. Use an ordinary 2D accessible interface and a simple data model. Build one complete workflow: import -> search -> concept -> evidence -> original passage. Do not require an API key. Keep the original text separate from derived indexes.
 

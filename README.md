@@ -23,7 +23,7 @@ Hinduism is the product's centre of gravity, not a demonstration dataset for a g
 
 ## Status
 
-The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. The reader, search and concept map are still planned.
+The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. A [Study Desk prototype](prototype/README.md) is available. The English-first local compiler is in review; the actual extracted corpus has not yet been validated.
 
 ## Acquire the Sivananda corpus
 
@@ -50,3 +50,7 @@ Files are stored under `originals/sivananda/<format>/`, their provenance and acq
 ## Sources and licence
 
 Inspired by [GitaViśva](https://github.com/HimanshuMohanty-Git24/gitaviswa) and [UpaSārathi](https://github.com/HimanshuMohanty-Git24/upasarathi). Source code is Apache-2.0; texts, translations, commentaries and other materials have separate rights. No restricted texts are included in this repository.
+
+## Compile the private reader library
+
+After acquisition, run `py scripts/compile_sivananda.py` (or use `--root` with your acquisition directory). See [compiler instructions and limits](docs/sivananda-compiler.md). Originals stay unchanged. The generated private JSON collections are not for public redistribution.

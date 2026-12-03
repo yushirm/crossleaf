@@ -6,3 +6,5 @@ __pycache__/
 /reports/
 /.sivananda.lock
 *.part
+
+/compiled/
