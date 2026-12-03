@@ -1,4 +1,6 @@
 import hashlib
+import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -38,9 +40,9 @@ class CompilerTests(unittest.TestCase):
         self.data["files"][file["id"]] = file
         return path
 
-    def run_compiler(self):
+    def run_compiler(self, **options):
         write_json(self.root / "catalogue/sivananda.json", self.data)
-        return compile_library(self.root)
+        return compile_library(self.root, **options)
 
     def test_html_is_private_reproducible_and_source_bound(self):
         original = self.add_file("html", HTML)
@@ -181,6 +183,106 @@ class CompilerTests(unittest.TestCase):
         self.cover_fixture(("titlepage.xhtml", '<html><body><img src="cover.jpg"/></body></html>'),
                            ("Book-cover.xhtml", '<html><body><img src="cover2.jpg"/></body></html>'))
         self.assertEqual(self.run_compiler()["editions"], [])
+
+    def add_pdf(self, texts, *, scanned_page=None, unsupported_filter=False):
+        from pypdf import PdfWriter
+        from pypdf.generic import (
+            DecodedStreamObject, DictionaryObject, NameObject, NumberObject, TextStringObject,
+        )
+
+        writer = PdfWriter()
+        for number, text in enumerate(texts, 1):
+            page = writer.add_blank_page(width=612, height=792)
+            font = DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })
+            resources = DictionaryObject({
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            })
+            encoded = BytesIO()
+            TextStringObject(text).write_to_stream(encoded)
+            content = b"BT /F1 12 Tf 72 30 Td " + encoded.getvalue() + b" Tj ET"
+            if number == scanned_page:
+                image = DecodedStreamObject()
+                image.set_data(b"\x00")
+                image.update({
+                    NameObject("/Type"): NameObject("/XObject"),
+                    NameObject("/Subtype"): NameObject("/Image"),
+                    NameObject("/Width"): NumberObject(1),
+                    NameObject("/Height"): NumberObject(1),
+                    NameObject("/ColorSpace"): NameObject("/DeviceGray"),
+                    NameObject("/BitsPerComponent"): NumberObject(8),
+                })
+                resources[NameObject("/XObject")] = DictionaryObject({
+                    NameObject("/Scan"): writer._add_object(image),
+                })
+                content = b"q 612 0 0 700 0 60 cm /Scan Do Q\n" + content
+            stream = DecodedStreamObject()
+            stream.set_data(content)
+            if unsupported_filter:
+                stream[NameObject("/Filter")] = NameObject("/UnsupportedFilter")
+            page[NameObject("/Resources")] = resources
+            page[NameObject("/Contents")] = writer._add_object(stream)
+        output = BytesIO()
+        writer.write(output)
+        return self.add_file("pdf", output.getvalue())
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_fallback_preserves_physical_pages(self):
+        self.add_pdf(["First synthetic page.", "Page 2 of 2 contains synthetic body text."])
+        self.add_file("html", b"<html><body><main></main></body></html>")
+        self.assertEqual(self.run_compiler()["editions"], [])
+        report = self.run_compiler(pdf_fallback=True)
+        entry = report["editions"][0]
+        self.assertEqual(entry["files"], ["file-pdf"])
+        self.assertTrue(entry["fallback_errors"])
+        self.assertEqual(entry["image_only_covers"], [])
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p["text"] for p in pack["passages"]], ["First synthetic page.", "Page 2 of 2 contains synthetic body text."])
+        self.assertEqual([p["locator"] for p in pack["passages"]], ["PDF page 1", "PDF page 2"])
+        self.assertEqual([p["source"]["page"] for p in pack["passages"]], [1, 2])
+        self.assertTrue(all(p["source"]["member"] is None for p in pack["passages"]))
+        self.assertEqual(pack["works"][0]["rights"], "local")
+        self.add_file("html", HTML)
+        self.assertEqual(self.run_compiler(pdf_fallback=True)["editions"][0]["files"], ["file-html"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_empty_page_rejects_incomplete_representation(self):
+        self.add_pdf(["First synthetic page.", ""])
+        report = self.run_compiler(pdf_fallback=True)
+        self.assertEqual(report["editions"], [])
+        self.assertIn("PDF page 2", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_page_number_alone_rejects_scanned_body(self):
+        for footer in ("2", "Page 2", "- 2 -", "Page 2 of 2", "2 / 2", "2/2", "PAGE 2 OF 2"):
+            with self.subTest(footer=footer):
+                self.add_pdf(["First synthetic page.", footer], scanned_page=2)
+                report = self.run_compiler(pdf_fallback=True)
+                self.assertEqual(report["editions"], [])
+                self.assertIn("PDF page 2", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_unsupported_pdf_filter_does_not_stop_later_editions(self):
+        self.add_pdf(["Unsupported stream."], unsupported_filter=True)
+        later = "edition-" + "b" * 24
+        self.data["editions"][later] = dict(self.data["editions"][EDITION], id=later)
+        self.add_file("html", HTML)
+        self.data["files"]["file-html"]["edition_id"] = later
+        report = self.run_compiler(pdf_fallback=True)
+        self.assertEqual([item["edition"] for item in report["editions"]], [later])
+        self.assertEqual(report["skipped"][0]["edition"], EDITION)
+        self.assertIn("NotImplementedError", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_fixture_preserves_literal_backslash_and_parentheses(self):
+        sample = r"Literal \n and (parentheses)."
+        self.add_pdf([sample])
+        entry = self.run_compiler(pdf_fallback=True)["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual(pack["passages"][0]["text"], sample)
 
     def test_bad_epub_falls_back_to_verified_html(self):
         self.add_file("epub", b"not a zip")

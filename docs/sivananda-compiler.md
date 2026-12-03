@@ -15,9 +15,20 @@ Start the Study Desk with `py -m http.server 8000 --bind 127.0.0.1 --directory p
 
 For unresolved English HTML editions, run `py scripts/compile_sivananda.py --inspect-skipped-html` after compilation. This prints structural counts from verified originals without emitting publisher prose or writing packs.
 
+## Optional PDF fallback
+
+For English editions that cannot be read as EPUB or HTML, install the pinned BSD-3-Clause PDF text extractor and opt in:
+
+```powershell
+py -m pip install -r requirements-pdf.txt
+py scripts/compile_sivananda.py --pdf-fallback
+```
+
+PDF extraction retains one normalized passage per physical PDF page and its source hash. It does not reconstruct printed page numbers, verse boundaries, columns or reading order. Empty pages and pages containing only a numeric page label or page counter (such as Page 2 of 2 or 2 / 2) reject that representation rather than silently omitting possible scanned content. This conservative check also rejects a genuinely numeric-only page; it is not a general scan detector. Unsupported PDF stream filters are reported as representation failures, and compilation continues with other candidates or editions. Inspect the actual books before relying on the output. The default command remains dependency-free; EPUB and HTML retain priority. No external service or OCR is used.
+
 ## Limits and quality gates
 
-- English only; other downloaded languages remain untouched. PDF, MOBI, ZIP and scanned frameset editions are deferred. HTML sets with multiple files require unique explicit component order; incomplete representations are not compiled. Alternative files are preserved but not concatenated.
+- English only; other downloaded languages remain untouched. PDF text-layer extraction is optional; MOBI, ZIP and scanned frameset OCR are deferred. HTML sets with multiple files require unique explicit component order; incomplete representations are not compiled. Alternative files are preserved but not concatenated.
 - Extracts visible HTML blocks and EPUB spine in source order. Only leading image-only pages identified by cover/title-page filenames or EPUB guide cover references may be omitted; every omission is reported. Other unreadable spine documents still reject the representation. The compiler prefers explicit main/post-content regions. Whitespace is normalized, not a diplomatic transcription; headings, tables, verse line breaks, navigation contamination and mixed author/commentary attribution require inspection on the actual books. Block locators are compiler-specific, not publisher page numbers. Each passage keeps original URL, SHA-256, file ID, block number and EPUB member where applicable. Do not treat the edition-level author as verified passage-level attribution.
 - One pack per edition, not a deduplicated work across editions. No automatic philosophical relationships, concept matching, or public export. All packs fail the public-only reader gate. Keep the library outside every Git checkout (including ancestor directories).
 - The 10 MiB reader limit is enforced. Report oversize and unsupported editions rather than silently truncating. Current corpus compiler must be exercised on the laptop originals; fixture tests cannot establish actual extraction quality.

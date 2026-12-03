@@ -1,0 +1,2 @@
+# Optional local PDF text extraction (BSD-3-Clause).
+pypdf==7.2.0
