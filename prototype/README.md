@@ -1,0 +1,32 @@
+# Crossleaf study desk (development prototype)
+
+A dependency-free, static browser application to test the reader, search, focused concept graph and source inspector. The sample data is original synthetic text, not Sivananda, scripture or commentary.
+
+## Run
+
+From the repository root, with Python 3:
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1 --directory prototype
+```
+
+Open http://127.0.0.1:8000. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
+
+Run checks with Node 22+:
+
+```sh
+node --test prototype/core.test.mjs
+node --check prototype/app.mjs
+```
+
+## Decisions and limits
+
+Vanilla HTML, CSS and JavaScript, with a JSON corpus in memory, are sufficient for the small first slice; no build tool, backend or package installation is needed. The fixture demonstrates the work/edition, passage, concept and attributed relationship contract. It is not the downloader's catalogue format. A later converter will map acquired editions and their extracted passages into this contract once the downloader format is available.
+
+The prototype validates references and literal evidence. It does not prove semantic entailment: review labels are supplied by the corpus author. Unreviewed connections are labelled in the graph and inspector. The bundled demo must pass a public-only rights validation; local imports are never uploaded. No public export operation exists yet; any future export needs a separate fail-closed gate. The application does not persist user imports or notes.
+
+Shortcut: 10 MiB local import limit and linear in-memory search for the small prototype; upgrade to an indexed local store when the real corpus is measured. The map shows at most four incoming and four outgoing edges, with all relationships listed below. No AI, external fonts or third-party scripts.
+
+## Roadmap status
+
+Foundation PR #1 is merged. Milestone 1 reader/explorer implementation is in review; acquisition is being developed separately. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.

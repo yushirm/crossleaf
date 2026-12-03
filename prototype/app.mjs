@@ -1,0 +1,121 @@
+import { validateCorpus, searchCorpus, conceptContext, evidenceParts } from './core.mjs';
+
+const byId = id => document.getElementById(id);
+const make = (tag, text, className) => {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+};
+const button = (label, action, className) => {
+  const element = make('button', label, className);
+  element.type = 'button';
+  element.addEventListener('click', action);
+  return element;
+};
+let corpus;
+let selection;
+let importVersion = 0;
+
+function showPassage(passage, evidence) {
+  const work = corpus.works.get(passage.workId);
+  const excerpt = make('blockquote');
+  if (evidence) excerpt.append(document.createTextNode(evidence.before), make('mark', evidence.quote), document.createTextNode(evidence.after));
+  else excerpt.textContent = passage.text;
+  const content = [
+    make('h3', work.title), make('p', work.author + ' · ' + work.edition, 'meta'),
+    make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
+    excerpt, make('p', work.rightsNotice, 'meta')
+  ];
+  if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the excerpt does not establish the proposed relationship.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
+  byId('passage').replaceChildren(...content);
+  byId('reader-title').focus();
+}
+
+function renderResults() {
+  const found = searchCorpus(corpus, byId('query').value);
+  const results = byId('results');
+  results.replaceChildren(make('p', found.concepts.length + ' concepts · ' + found.passages.length + ' passages', 'meta'));
+  const addList = (title, entries, action, label) => {
+    results.append(make('h3', title));
+    const list = make('ul');
+    for (const entry of entries) {
+      const item = make('li');
+      item.append(button(label(entry), () => action(entry)));
+      list.append(item);
+    }
+    results.append(entries.length ? list : make('p', 'No matches.'));
+  };
+  addList('Concepts', found.concepts, c => showConcept(c.id), c => c.label);
+  addList('Passages', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator);
+}
+
+function showConcept(id, focus = true) {
+  selection = id;
+  const { concept, incoming, outgoing, passages } = conceptContext(corpus, id);
+  const graph = byId('graph');
+  const map = make('div', undefined, 'map');
+  map.setAttribute('role', 'group');
+  map.setAttribute('aria-label', 'Focused concept map');
+  const column = (edges, direction) => {
+    const div = make('div', undefined, 'map-column ' + direction);
+    div.append(make('p', direction === 'incoming' ? 'Incoming →' : '→ Outgoing'));
+    for (const edge of edges.slice(0, 4)) {
+      const other = corpus.concepts.get(direction === 'incoming' ? edge.from : edge.to);
+      div.append(button(other.label + (edge.status === 'unreviewed' ? ' (unreviewed)' : ''), () => showConcept(other.id), 'node'));
+    }
+    if (!edges.length) div.append(make('p', 'None'));
+    if (edges.length > 4) div.append(make('p', '+' + (edges.length - 4) + ' below'));
+    return div;
+  };
+  map.append(column(incoming, 'incoming'), make('div', concept.label, 'focus-node'), column(outgoing, 'outgoing'));
+  graph.replaceChildren(make('h3', concept.label), make('p', concept.aliases.join(' · '), 'meta'), map, make('h3', 'Relationships'));
+  const edges = [...incoming, ...outgoing];
+  if (!edges.length) graph.append(make('p', 'No relationships recorded.'));
+  for (const edge of edges) {
+    const from = corpus.concepts.get(edge.from).label;
+    const to = corpus.concepts.get(edge.to).label;
+    const item = make('div', undefined, 'connection');
+    item.append(make('p', from + ' → ' + edge.label + ' → ' + to), make('p', edge.status === 'unreviewed' ? 'Unreviewed inference · not an established teaching' : 'Reviewed relationship', edge.status === 'unreviewed' ? 'unreviewed' : 'meta'), button('Inspect evidence', () => {
+      const evidence = evidenceParts(corpus, edge.id);
+      showPassage(evidence.passage, evidence);
+    }));
+    graph.append(item);
+  }
+  graph.append(make('h3', 'Related passages'));
+  for (const passage of passages) graph.append(button(corpus.works.get(passage.workId).title + ' · ' + passage.locator, () => showPassage(passage)));
+  if (!passages.length) graph.append(make('p', 'No related passages recorded.'));
+  if (focus) byId('explore-title').focus();
+}
+
+function loadCorpus(input, demo = false) {
+  const validated = validateCorpus(input, { publicOnly: demo });
+  corpus = validated;
+  byId('error').textContent = '';
+  byId('status').textContent = demo ? 'Synthetic demonstration only. No scripture or Sivananda quotation is included.' : 'Local user-supplied corpus. Attribution, review and rights metadata are supplied by its creator; not independently verified.';
+  byId('query').value = '';
+  byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
+  renderResults();
+  showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
+}
+byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
+byId('import').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const version = ++importVersion;
+  try {
+    if (file.size > 10 * 1024 * 1024) throw new Error('Prototype limit: 10 MiB per corpus.');
+    const parsed = JSON.parse(await file.text());
+    if (version === importVersion) loadCorpus(parsed);
+  } catch (error) {
+    if (version === importVersion) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
+  } finally { if (version === importVersion) event.target.value = ''; }
+});
+try {
+  const response = await fetch('./demo.json');
+  if (!response.ok) throw new Error('Demo could not load (HTTP ' + response.status + ')');
+  const demo = await response.json();
+  if (!corpus) loadCorpus(demo, true);
+} catch (error) {
+  if (!corpus) byId('error').textContent = error.message + '. Serve this directory over local HTTP or open a local corpus.';
+}
