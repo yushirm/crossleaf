@@ -23,6 +23,7 @@ IGNORE = {"head", "script", "style", "nav", "footer", "header", "aside",
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr"}
 MAX_READER_BYTES = 10 * 1024**2
+EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 
 
 class PassageParser(HTMLParser):
@@ -33,10 +34,7 @@ class PassageParser(HTMLParser):
         self.start_tags = Counter()
         self.buffers = {"body": [], "content": []}
         self.blocks = {"body": [], "content": []}
-        self.block_links = {"body": [], "content": []}
-        self.links = {"body": set(), "content": set()}
-        self.targets = {"body": defaultdict(list), "content": defaultdict(list)}
-        self.text_outside_link = {"body": False, "content": False}
+        self.toc_blocks = {"body": [], "content": []}
         self.has_content = False
 
     def scope(self):
@@ -51,12 +49,8 @@ class PassageParser(HTMLParser):
             text = " ".join("".join(buffer).split())
             if text:
                 self.blocks[scope].append(text)
-                heading = any(tag in {"h1", "h2", "h3", "h4", "h5", "h6"} for tag, *_ in self.stack)
-                links = self.links[scope]
-                self.block_links[scope].append(tuple(links) if not (heading or self.text_outside_link[scope]) else ())
+                self.toc_blocks[scope].append(any(item[3] for item in self.stack))
             buffer.clear()
-            self.links[scope].clear()
-            self.text_outside_link[scope] = False
 
     def handle_starttag(self, tag, attrs):
         self.start_tags[tag] += 1
@@ -71,15 +65,13 @@ class PassageParser(HTMLParser):
         attrs = dict(attrs)
         content = tag == "main" or "post-content" in (attrs.get("class") or "").split()
         hidden = "hidden" in attrs
-        href = attrs.get("href") or ""
-        # Only a verified, forward destination in this document is TOC evidence.
-        fragment = unquote(href[1:]) if tag == "a" and href.startswith("#") else ""
-        self.stack.append((tag, content, hidden, fragment))
-        if scope := self.scope():
-            if content:
-                self.has_content = True
-            for target in {attrs.get("id"), attrs.get("name") if tag == "a" else None} - {None, ""}:
-                self.targets[scope][target].append(len(self.blocks[scope]))
+        # Mark only explicit TOC containers; link resolution is not evidence.
+        toc = (tag in BLOCKS or tag == "main") and (
+            "doc-toc" in (attrs.get("role") or "").split() or "toc" in (attrs.get(EPUB_TYPE) or "").split()
+        )
+        self.stack.append((tag, content, hidden, toc))
+        if content and self.scope():
+            self.has_content = True
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -97,21 +89,13 @@ class PassageParser(HTMLParser):
     def handle_data(self, data):
         if scope := self.scope():
             self.buffers[scope].append(data)
-            if data.strip():
-                if link := next((item[3] for item in reversed(self.stack) if item[0] == "a"), ""):
-                    self.links[scope].add(link)
-                else:
-                    self.text_outside_link[scope] = True
 
     def result(self, *, with_structure=False):
         self.close()
         self.flush()
         scope = "content" if self.has_content else "body"
         if with_structure:
-            targets = self.targets[scope]
-            return [(text, bool(links) and all(len(targets[link]) == 1 and
-                     index < targets[link][0] < len(self.blocks[scope]) for link in links))
-                    for index, (text, links) in enumerate(zip(self.blocks[scope], self.block_links[scope]))]
+            return list(zip(self.blocks[scope], self.toc_blocks[scope]))
         return self.blocks[scope]
 
 
@@ -281,17 +265,14 @@ def publication_block(text, work, edition):
 
 def classify_markup_blocks(blocks, work, edition, *, leading):
     """Retain all source blocks; label only identifiable publication matter and contents."""
-    in_contents = False
-    for text, link_only in blocks:
-        if leading and not in_contents and text.casefold() in {"contents", "table of contents"}:
-            in_contents = True
+    for text, explicit_toc in blocks:
+        if explicit_toc:
+            leading = False
             yield text, "contents"
-        elif in_contents and link_only:
-            yield text, "contents"
-        elif leading and not in_contents and publication_block(text, work, edition):
+        elif leading and publication_block(text, work, edition):
             yield text, "publication"
         else:
-            leading = in_contents = False
+            leading = False
             yield text, None
 
 

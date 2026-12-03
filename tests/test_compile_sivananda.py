@@ -71,19 +71,37 @@ class CompilerTests(unittest.TestCase):
         pack = json.loads((self.root / entry["path"]).read_bytes())
         self.assertEqual([p["text"] for p in pack["passages"]], html_blocks(markup))
         self.assertEqual([p.get("role") for p in pack["passages"]],
-                         ["publication"] * 9 + ["contents"] * 2 + [None] * 6)
-        self.assertEqual(entry["structural_blocks"], {"publication": 9, "contents": 2})
+                         ["publication"] * 9 + [None] * 8)
+        self.assertEqual(entry["structural_blocks"], {"publication": 9})
         for number, passage in enumerate(pack["passages"], 1):
             source = passage["source"]
             identity = json.dumps([EDITION, source["fileId"], source["sha256"], "", number, passage["text"]])
             self.assertEqual(passage["id"], "passage-" + hashlib.sha256(identity.encode()).hexdigest())
+
+    def test_unmarked_linked_invocation_stays_searchable_with_or_without_base(self):
+        for base in ('', '<base href="https://example.org/other">'):
+            with self.subTest(base=bool(base)):
+                self.add_file("html", f'<html><head>{base}</head><body><h2>Contents</h2>'
+                                      '<p><a href="#chapter">Chapter</a></p><p><a href="#body">Invocation</a></p>'
+                                      '<h2 id="chapter">Chapter</h2><p id="body">Text.</p></body></html>'.encode())
+                entry = self.run_compiler()["editions"][0]
+                pack = json.loads((self.root / entry["path"]).read_bytes())
+                self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 5)
+
+    def test_explicit_toc_container_labels_only_its_blocks(self):
+        self.add_file("html", b'<html><head><base href="https://example.org/other"></head><body>'
+                              b'<section role="doc-toc"><h1>Outline</h1><p><a href="#a">Entry</a></p></section>'
+                              b'<h2 id="a">Chapter</h2><p>Text.</p></body></html>')
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]], ["contents", "contents", None, None])
 
     def test_toc_stops_at_linked_body_heading(self):
         self.add_file("html", b'<html><body><h1>Contents</h1><p><a href="#chapter">A</a></p>'
                               b'<h2 id="chapter"><a href="#chapter">A</a></h2><p>Text</p></body></html>')
         entry = self.run_compiler()["editions"][0]
         pack = json.loads((self.root / entry["path"]).read_bytes())
-        self.assertEqual([p.get("role") for p in pack["passages"]], ["contents", "contents", None, None])
+        self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 4)
 
     def test_empty_unknown_and_self_fragments_are_not_contents_evidence(self):
         for link in ('<a href="#">Empty</a>', '<a href="#unknown">Unknown</a>',
@@ -100,7 +118,7 @@ class CompilerTests(unittest.TestCase):
                            ("chapter.xhtml", '<html><body><h2 id="start"><a href="#start">Yoga</a></h2><p>Text</p></body></html>'))
         entry = self.run_compiler()["editions"][0]
         pack = json.loads((self.root / entry["path"]).read_bytes())
-        self.assertEqual([p.get("role") for p in pack["passages"]], ["contents", "contents", None, None, None, None])
+        self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 6)
 
     def test_retired_ordered_html_component_blocks_partial_edition(self):
         self.add_file("html", HTML)
@@ -119,7 +137,7 @@ class CompilerTests(unittest.TestCase):
         entry = self.run_compiler()["editions"][0]
         pack = json.loads((self.root / entry["path"]).read_bytes())
         self.assertEqual([p.get("role") for p in pack["passages"]],
-                         ["publication", "publication", "contents", None, None, None])
+                         ["publication", "publication", None, None, None, None])
 
     def test_non_english_and_corrupt_original_are_not_compiled(self):
         path = self.add_file("html", HTML)
