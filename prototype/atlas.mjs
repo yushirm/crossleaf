@@ -42,17 +42,25 @@ export function editionEvidence(corpus, reviews, conceptId, { includeStructural 
     .sort((a, b) => b.mentions - a.mentions || a.work.title.localeCompare(b.work.title) || a.work.id.localeCompare(b.work.id));
 }
 
-// Stable, generous two-column catalogue layout with a separate rail for
-// relationship strokes. Direction is explicit in the textual edge list.
-// Native buttons overlay the SVG so keyboard interaction stays standard.
-export function atlasLayout(concepts) {
-  const width = 680;
-  const columns = 2;
-  const rowHeight = 88;
-  const height = Math.max(120, Math.ceil(concepts.length / columns) * rowHeight + 36);
-  const nodes = concepts.map((concept, index) => ({
-    id: concept.id, x: index % columns ? 512 : 168,
-    y: 62 + Math.floor(index / columns) * rowHeight
-  }));
-  return { width, height, nodes };
+// Draw one undirected guide per unordered pair using actual button bounds.
+// All directional claims remain separate in the evidence list.
+export function atlasGuides(pairs, bounds, width) {
+  const seen = new Set();
+  const paths = [];
+  const rail = width / 2;
+  for (const pair of pairs) {
+    const key = JSON.stringify([pair.from, pair.to].sort());
+    if (seen.has(key) || pair.from === pair.to) continue;
+    const from = bounds.get(pair.from), to = bounds.get(pair.to);
+    if (!from || !to) continue;
+    seen.add(key);
+    const anchor = rect => ({
+      x: (rect.left + rect.right) / 2 < rail ? rect.right : rect.left,
+      y: (rect.top + rect.bottom) / 2
+    });
+    const start = anchor(from), end = anchor(to);
+    paths.push('M ' + start.x + ' ' + start.y +
+      ' C ' + rail + ' ' + start.y + ', ' + rail + ' ' + end.y + ', ' + end.x + ' ' + end.y);
+  }
+  return paths;
 }

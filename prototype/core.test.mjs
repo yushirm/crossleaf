@@ -12,7 +12,7 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
 import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT } from './reviews.mjs';
 
-import { atlasOverview, editionEvidence, atlasLayout } from './atlas.mjs';
+import { atlasOverview, editionEvidence, atlasGuides } from './atlas.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -608,10 +608,8 @@ test('atlas has all vocabulary entries, including isolated concepts, with no imp
   assert.equal(overview.concepts.length, 14);
   assert.equal(overview.pairs.length, 0);
   assert.equal(overview.associations.get('vocabulary-moksha'), 0);
-  const layout = atlasLayout(overview.concepts);
-  assert.equal(new Set(layout.nodes.map(n => n.id)).size, 14);
-  assert.equal(new Set(layout.nodes.map(n => n.x + ',' + n.y)).size, 14);
-  for (const n of layout.nodes) assert(n.x > 0 && n.x < layout.width && n.y > 0 && n.y < layout.height);
+  assert.equal(new Set(overview.concepts.map(concept => concept.id)).size, 14);
+  assert.deepEqual(atlasGuides(overview.pairs, new Map(), 400), []);
 });
 
 test('edition comparison separates literal mentions, associations and directional records', async () => {
@@ -637,4 +635,19 @@ test('edition comparison separates literal mentions, associations and directiona
   assert.equal(editionEvidence(corpus, reviews, conceptId, { includeStructural: true }).find(row => row.work.id === 'demo').mentions, 2);
   assert.equal(corpus.relationships.size, 0);
   assert.equal(editionEvidence(corpus, new Map(), 'vocabulary-abhyasa').length, 0);
+});
+
+test('atlas guides use rendered bounds and deduplicate reciprocal directions without losing records', () => {
+  const bounds = new Map([
+    ['left', { left: 0, right: 180, top: 0, bottom: 80 }],
+    ['right', { left: 220, right: 400, top: 90, bottom: 150 }],
+    ['lower', { left: 0, right: 180, top: 160, bottom: 220 }]
+  ]);
+  const pairs = [{ from: 'left', to: 'right' }, { from: 'right', to: 'left' },
+    { from: 'left', to: 'lower' }, { from: 'left', to: 'missing' }];
+  assert.deepEqual(atlasGuides(pairs, bounds, 400), [
+    'M 180 40 C 200 40, 200 120, 220 120',
+    'M 180 40 C 200 40, 200 190, 180 190'
+  ]);
+  assert.equal(pairs.length, 4);
 });

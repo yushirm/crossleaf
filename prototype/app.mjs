@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { atlasOverview, editionEvidence, atlasLayout } from './atlas.mjs';
+import { atlasOverview, editionEvidence, atlasGuides } from './atlas.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -20,6 +20,7 @@ const button = (label, action, className) => {
 let corpus;
 let selection;
 let atlasOpen = false;
+let atlasObserver;
 let importController;
 let reviews = new Map();
 let reviewsDirty = false;
@@ -309,33 +310,21 @@ function editionEvidenceSection(id) {
 
 function showAtlas(focus = true) {
   if (!corpus?.studyVocabulary) return;
+  atlasObserver?.disconnect();
+  atlasObserver = undefined;
   atlasOpen = true;
   selection = undefined;
   const graph = byId('graph');
   const overview = atlasOverview(corpus, reviews, { workId: byId('work-filter').value });
-  const layout = atlasLayout(overview.concepts);
-  const positions = new Map(layout.nodes.map(node => [node.id, node]));
   const canvas = make('div', undefined, 'atlas-canvas');
-  canvas.style.aspectRatio = layout.width + ' / ' + layout.height;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 ' + layout.width + ' ' + layout.height);
   svg.setAttribute('aria-hidden', 'true');
-  for (const pair of overview.pairs) {
-    const from = positions.get(pair.from), to = positions.get(pair.to);
-    const path = document.createElementNS(svg.namespaceURI, 'path');
-    // Lines are a visual index of saved connections, not a semantic layout.
-    const inward = node => node.x < layout.width / 2 ? node.x + 108 : node.x - 108;
-    path.setAttribute('d', 'M ' + inward(from) + ' ' + from.y +
-      ' C 340 ' + from.y + ', 340 ' + to.y + ', ' + inward(to) + ' ' + to.y);
-    svg.append(path);
-  }
   canvas.append(svg);
+  const buttons = new Map();
   for (const concept of overview.concepts) {
-    const node = positions.get(concept.id);
     const open = button(concept.label, () => showConcept(concept.id), 'atlas-node');
-    open.style.left = (100 * node.x / layout.width) + '%';
-    open.style.top = (100 * node.y / layout.height) + '%';
     open.append(make('span', overview.associations.get(concept.id) + ' local associations', 'atlas-node-meta'));
+    buttons.set(concept.id, open);
     canvas.append(open);
   }
   graph.replaceChildren(make('h3', 'Vocabulary atlas'),
@@ -356,6 +345,31 @@ function showAtlas(focus = true) {
       group.append(entry);
     }
     graph.append(group);
+  }
+  // Grid controls size themselves to their content; measure the rendered
+  // rectangles instead of squeezing text into a fixed aspect ratio.
+  if (overview.pairs.length && typeof ResizeObserver === 'function') {
+    const redraw = () => {
+      if (!canvas.isConnected) return;
+      const area = canvas.getBoundingClientRect();
+      svg.replaceChildren();
+      if (area.width < 320 || !area.height) return;
+      svg.setAttribute('viewBox', '0 0 ' + area.width + ' ' + area.height);
+      const bounds = new Map([...buttons].map(([id, element]) => {
+        const rect = element.getBoundingClientRect();
+        return [id, { left: rect.left - area.left, right: rect.right - area.left,
+          top: rect.top - area.top, bottom: rect.bottom - area.top }];
+      }));
+      for (const guide of atlasGuides(overview.pairs, bounds, area.width)) {
+        const path = document.createElementNS(svg.namespaceURI, 'path');
+        path.setAttribute('d', guide);
+        svg.append(path);
+      }
+    };
+    atlasObserver = new ResizeObserver(redraw);
+    atlasObserver.observe(canvas);
+    for (const element of buttons.values()) atlasObserver.observe(element);
+    redraw();
   }
   if (focus) byId('explore-title').focus();
 }
@@ -469,6 +483,8 @@ function privateRelationshipSection(id) {
 }
 
 function showConcept(id, focus = true) {
+  atlasObserver?.disconnect();
+  atlasObserver = undefined;
   atlasOpen = false;
   selection = id;
   if (corpus.studyVocabulary) return showVocabularyConcept(id, focus);
@@ -507,6 +523,8 @@ function showCorpus(validated, status) {
   hasUnsavedDraft = () => false;
   byId('review-tools').hidden = !corpus.studyVocabulary;
   byId('open-atlas').hidden = !corpus.studyVocabulary;
+  atlasObserver?.disconnect();
+  atlasObserver = undefined;
   atlasOpen = false;
   updateReviewStatus();
   byId('error').textContent = '';
