@@ -132,3 +132,15 @@ export function reviewedConnections(corpus, reviews, conceptId, { workId = '' } 
   }
   return { incoming, outgoing };
 }
+
+/** Group only the map's neighbours; the evidence list retains every record. */
+export function relationshipNeighbours(records) {
+  const pairs = new Map();
+  for (const record of records) {
+    const key = JSON.stringify([record.conceptId, record.targetConceptId]);
+    const neighbour = pairs.get(key);
+    if (neighbour) neighbour.evidenceCount++;
+    else pairs.set(key, { from: record.conceptId, to: record.targetConceptId, evidenceCount: 1 });
+  }
+  return [...pairs.values()];
+}

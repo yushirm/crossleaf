@@ -10,7 +10,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompil
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
-import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, REVIEW_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT } from './reviews.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -572,4 +572,29 @@ test('association-only notebook retains the pre-relationship fingerprint and sch
   const notebook = { kind: 'crossleaf-private-concept-reviews', version: 1, reviews: [legacy] };
   const restored = await readReviewNotebook(corpus, notebook);
   assert.deepEqual(reviewNotebook(restored), notebook);
+});
+
+test('private graph groups repeated neighbours without collapsing evidence or reversing direction', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const conceptId = 'vocabulary-karma-yoga';
+  const targetConceptId = 'vocabulary-vairagya';
+  const draft = { conceptId, targetConceptId, passageId: 'literal', start: 0, end: 5,
+    relationshipLabel: 'Synthetic label', note: 'Synthetic rationale.', checkedOriginal: true };
+  const records = await Promise.all([
+    makeReview(corpus, draft),
+    makeReview(corpus, { ...draft, passageId: 'accent' }),
+    makeReview(corpus, { ...draft, conceptId: targetConceptId, targetConceptId: conceptId }),
+    makeReview(corpus, { ...draft, targetConceptId: 'vocabulary-moksha' })
+  ]);
+  const reviews = new Map(records.map(row => [reviewKey(row.conceptId, row.passageId, row.targetConceptId), row]));
+  const { incoming, outgoing } = reviewedConnections(corpus, reviews, conceptId);
+  assert.equal(outgoing.length, 3);
+  assert.equal(incoming.length, 1);
+  assert.deepEqual(relationshipNeighbours(outgoing), [
+    { from: conceptId, to: targetConceptId, evidenceCount: 2 },
+    { from: conceptId, to: 'vocabulary-moksha', evidenceCount: 1 }
+  ]);
+  assert.deepEqual(relationshipNeighbours(incoming), [{ from: targetConceptId, to: conceptId, evidenceCount: 1 }]);
+  assert.equal(reviews.size, 4);
+  assert.equal(relationshipNeighbours(reviewedConnections(corpus, reviews, conceptId, { workId: 'second' }).outgoing)[0].evidenceCount, 1);
 });

@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -135,7 +135,7 @@ function reviewEditor(passage, openedReview) {
   let activeConcept;
   let activeTarget;
   let attestation;
-  const claim = () => JSON.stringify([concept.value, target.value, label.value, source.selectionStart, source.selectionEnd]);
+  const claim = () => JSON.stringify([concept.value, target.value, label.value, source.selectionStart, source.selectionEnd, note.value]);
   const keyForSelection = () => reviewKey(concept.value, passage.id, target.value || undefined);
   const snapshot = () => ({ start: source.selectionStart, end: source.selectionEnd,
     label: label.value, note: note.value, checked: checked.checked });
@@ -189,7 +189,7 @@ function reviewEditor(passage, openedReview) {
       if (checked.checked && attestation !== claim()) {
         checked.checked = false;
         attestation = undefined;
-        throw new Error('Claim or selection changed since confirmation. Check the original and confirm again.');
+        throw new Error('Claim, selection or rationale changed since confirmation. Check the original and confirm again.');
       }
       const span = sourceSelection(passage.text, source.selectionStart, source.selectionEnd);
       const pendingClaim = claim();
@@ -344,7 +344,7 @@ function focusedMap(concept, incoming, outgoing, ariaLabel = 'Focused concept ma
     div.append(make('p', direction === 'incoming' ? 'Incoming →' : '→ Outgoing'));
     for (const edge of edges.slice(0, 4)) {
       const other = corpus.concepts.get(direction === 'incoming' ? edge.from : edge.to);
-      div.append(button(other.label + (edge.status === 'unreviewed' ? ' (unreviewed)' : ''), () => showConcept(other.id), 'node'));
+      div.append(button(other.label + (edge.status === 'unreviewed' ? ' (unreviewed)' : '') + (edge.evidenceCount > 1 ? ' (' + edge.evidenceCount + ' records)' : ''), () => showConcept(other.id), 'node'));
     }
     if (!edges.length) div.append(make('p', 'None'));
     if (edges.length > 4) div.append(make('p', '+' + (edges.length - 4) + ' below'));
@@ -364,14 +364,16 @@ function privateRelationshipSection(id) {
     section.append(make('p', 'No local relationships in the selected editions. Review a supporting passage to record one.', 'meta'));
     return section;
   }
-  const asEdge = record => ({ from: record.conceptId, to: record.targetConceptId });
-  section.append(focusedMap(corpus.concepts.get(id), incoming.map(asEdge), outgoing.map(asEdge), 'Local user-reviewed concept map'));
+  section.append(focusedMap(corpus.concepts.get(id), relationshipNeighbours(incoming), relationshipNeighbours(outgoing), 'Local user-reviewed concept map'));
+  section.append(make('p', 'The map groups repeated neighbours by direction. Every saved relationship and source remains listed below; counts are records, not independent corroboration.', 'meta'));
   for (const record of edges) {
     const passage = corpus.passages.get(record.passageId);
     const item = make('div', undefined, 'connection');
+    const neighbour = corpus.concepts.get(record.conceptId === id ? record.targetConceptId : record.conceptId);
     item.append(make('p', corpus.concepts.get(record.conceptId).label + ' → ' +
       record.relationshipLabel + ' → ' + corpus.concepts.get(record.targetConceptId).label),
       make('p', corpus.works.get(passage.workId).title + ' · ' + passage.locator, 'meta'),
+      button('Explore ' + neighbour.label, () => showConcept(neighbour.id)),
       button('Inspect local relationship evidence', () => showPassage(passage, undefined, undefined, record)));
     section.append(item);
   }
