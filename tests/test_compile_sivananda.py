@@ -8,7 +8,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compile_sivananda import compile_library, html_blocks, epub_documents
+from compile_sivananda import compile_library, html_blocks, epub_documents, inspect_skipped_html
 from acquire_sivananda import write_json
 
 EDITION = "edition-" + "a" * 24
@@ -97,7 +97,7 @@ class CompilerTests(unittest.TestCase):
         return self.add_file("epub", source.read_bytes())
 
     def test_image_only_cover_is_reported_without_fallback(self):
-        for name in ("titlepage.xhtml", "Book-cover.xhtml", "front.xhtml"):
+        for name in ("titlepage.xhtml", "Book-cover.xhtml", "Title.xhtml", "front.xhtml"):
             with self.subTest(name=name):
                 self.cover_fixture((name, '<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg"><title>Front cover</title><desc>Cover illustration</desc><image href="cover.jpg"/></svg></body></html>'),
                                    guide_cover=name if name == "front.xhtml" else None)
@@ -116,6 +116,8 @@ class CompilerTests(unittest.TestCase):
         for first, second in [
             (("chapter1.xhtml", image), chapter),
             (("titlepage.xhtml", empty), chapter),
+            (("Title.xhtml", empty), chapter),
+            (chapter, ("Title.xhtml", image)),
             (("titlepage.xhtml", '<html><body><img hidden="hidden" src="cover.gif"/></body></html>'), chapter),
             (("titlepage.xhtml", '<html><body><div hidden=""><img src="cover.gif"/></div></body></html>'), chapter),
             (("titlepage.xhtml", '<html><body><svg xmlns="http://www.w3.org/2000/svg"><image href="cover.jpg"/><text>Visible words</text></svg></body></html>'), chapter),
@@ -130,6 +132,34 @@ class CompilerTests(unittest.TestCase):
                 self.assertEqual(entry["files"], ["file-html"])
                 self.assertTrue(entry["fallback_errors"])
                 self.assertEqual(entry["image_only_covers"], [])
+
+    def test_consecutive_cover_and_title_pages_are_reported(self):
+        image = '<html><body><img src="cover.jpg"/></body></html>'
+        self.cover_fixture(("Book-cover.xhtml", image), ("Title.xhtml", image))
+        source = self.root / "cover-fixture.epub"
+        with ZipFile(source) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        members["OPS/book.opf"] = members["OPS/book.opf"].replace(
+            b"</manifest>", b'<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>'
+        ).replace(b"</spine>", b'<itemref idref="chapter"/></spine>')
+        members["OPS/chapter.xhtml"] = b"<html><body><p>Actual chapter.</p></body></html>"
+        with ZipFile(source, "w") as archive:
+            for name, content in members.items():
+                archive.writestr(name, content)
+        self.add_file("epub", source.read_bytes())
+        entry = self.run_compiler()["editions"][0]
+        self.assertEqual(entry["passages"], 1)
+        self.assertEqual([cover["member"] for cover in entry["image_only_covers"]],
+                         ["OPS/Book-cover.xhtml", "OPS/Title.xhtml"])
+
+    def test_skipped_html_diagnostics_do_not_include_prose(self):
+        self.add_file("html", b"<html><head><title>Example</title></head><p>Private example text.</p></html>")
+        self.assertEqual(self.run_compiler()["editions"], [])
+        diagnostic = inspect_skipped_html(self.root)[0]
+        self.assertEqual(diagnostic["paragraph_tags"], 1)
+        self.assertEqual(diagnostic["body_tags"], 0)
+        self.assertEqual(diagnostic["selected_blocks"], 0)
+        self.assertNotIn("Private example text", json.dumps(diagnostic))
 
     def test_cover_alone_is_not_a_compiled_book(self):
         self.cover_fixture(("titlepage.xhtml", '<html><body><img src="cover.jpg"/></body></html>'),

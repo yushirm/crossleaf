@@ -152,7 +152,7 @@ def is_image_cover(root, member, opf, package_path):
     has_text, has_image = visible_content(body)
     if has_text or not has_image:
         return False
-    if re.fullmatch(r"(?:book[-_ ]?)?cover|title[-_ ]?page", Path(member).stem, re.I):
+    if re.fullmatch(r"(?:book[-_ ]?)?cover|title(?:[-_ ]?page)?", Path(member).stem, re.I):
         return True
     for reference in opf.findall(".//{*}guide/{*}reference"):
         href = reference.get("href")
@@ -330,11 +330,55 @@ def compile_library(root):
         return report
 
 
+def inspect_skipped_html(root):
+    """Report structure, not publisher prose, for unresolved English HTML files."""
+    root = root.resolve()
+    require_private_root(root)
+    with library_lock(checked_path(root, Path(".sivananda.lock"))):
+        data = read_catalogue(checked_path(root, CATALOGUE_PATH))
+        report_path = checked_path(root, Path("reports/sivananda-compile.json"))
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        failed = {entry["edition"] for entry in report["skipped"] if entry["reason"] != "non-English"}
+        result = []
+        for file in sorted(data["files"].values(), key=lambda item: item["id"]):
+            if file["edition_id"] not in failed or file["format"] != "html":
+                continue
+            if file.get("status") not in {"downloaded", "duplicate"}:
+                continue
+            entry = {"title": data["editions"][file["edition_id"]]["title"], "file": file["id"]}
+            try:
+                path = verified_original(root, file)
+                markup = decode_html(path.read_bytes())
+                parser = PassageParser()
+                parser.feed(markup)
+                blocks = parser.result()
+                entry.update({
+                    "bytes": path.stat().st_size,
+                    "body_tags": len(re.findall(r"<body\\b", markup, re.I)),
+                    "frameset_tags": len(re.findall(r"<frameset\\b", markup, re.I)),
+                    "iframe_tags": len(re.findall(r"<iframe\\b", markup, re.I)),
+                    "paragraph_tags": len(re.findall(r"<p\\b", markup, re.I)),
+                    "image_tags": len(re.findall(r"<img\\b", markup, re.I)),
+                    "body_blocks": len(parser.blocks["body"]),
+                    "content_blocks": len(parser.blocks["content"]),
+                    "selected_blocks": len(blocks),
+                    "publisher_content_region": parser.has_content,
+                })
+            except (OSError, ValueError, KeyError) as error:
+                entry["error"] = type(error).__name__
+            result.append(entry)
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--inspect-skipped-html", action="store_true", help="print structural diagnostics without source text")
     args = parser.parse_args()
     try:
+        if args.inspect_skipped_html:
+            print(json.dumps(inspect_skipped_html(args.root), ensure_ascii=True, indent=2))
+            return 0
         report = compile_library(args.root)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Compilation failed: {error}\n")

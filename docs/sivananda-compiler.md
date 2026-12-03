@@ -13,6 +13,8 @@ The compiler checks each selected original's SHA-256, uses one representation pe
 
 Start the Study Desk with `py -m http.server 8000 --bind 127.0.0.1 --directory prototype`, open http://127.0.0.1:8000 and use the local JSON picker to open one pack listed in the report. Search passages without an AI key. The graph will be empty until concepts and relationships have actually been reviewed.
 
+For unresolved English HTML editions, run `py scripts/compile_sivananda.py --inspect-skipped-html` after compilation. This prints structural counts from verified originals without emitting publisher prose or writing packs.
+
 ## Limits and quality gates
 
 - English only; other downloaded languages remain untouched. PDF, MOBI, ZIP and scanned frameset editions are deferred. HTML sets with multiple files require unique explicit component order; incomplete representations are not compiled. Alternative files are preserved but not concatenated.
