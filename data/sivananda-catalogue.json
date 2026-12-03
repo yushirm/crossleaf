@@ -916,9 +916,13 @@
       "work_id": "work-d2e9b30c6280135021c8d5d3"
     },
     {
+      "attributions": {
+        "commentator": "Swami Krishnananda"
+      },
       "availability": "catalogue_only",
       "catalogue_code": "ES102",
       "id": "edition-2f840c01b8e83b86a7ba7d24",
+      "kind": "commentary_edition",
       "language": "English",
       "publication_date": null,
       "publisher": "The Divine Life Society",
@@ -7062,6 +7066,7 @@
       "work-c01121ee93f43e1e4bb100f7",
       "work-c2ed98b5ded6d1a8fd8ef6f9"
     ],
+    "previously_listed_only_works": [],
     "works": 362
   },
   "schema_version": 1,
@@ -7297,7 +7302,7 @@
       "author": "Swami Sivananda",
       "author_role": "author",
       "id": "work-15aea3f450d16a81e114dc35",
-      "kind": null,
+      "kind": "epistolary_autobiography",
       "title": "Sivananda Gita"
     },
     {
@@ -7547,11 +7552,11 @@
     },
     {
       "author": "Swami Sivananda",
-      "author_role": "author",
+      "author_role": "contributor_and_adviser",
       "historical_source_url": "https://venkatesalibrary.wordpress.com/wp-content/uploads/2014/10/complete-works-of-swami-sivananda.pdf",
       "historical_title": "Pocket Prayer Book",
       "id": "work-29f8becade9abfaced495feb",
-      "kind": null,
+      "kind": "compilation",
       "title": "Pocket Prayer Book"
     },
     {
@@ -9216,12 +9221,7 @@
       "author_role": "source_author",
       "id": "work-b95334c3d3bd7b8b6a1fba64",
       "kind": "compilation",
-      "related": [
-        {
-          "relation": "commentary_on",
-          "work_id": "work-0c395cb2781b4773010830d4"
-        }
-      ],
+      "scripture_subject": "Bhagavad Gita",
       "title": "Kingly Science Kingly Secret"
     },
     {
@@ -9288,12 +9288,7 @@
       "author_role": "translator",
       "id": "work-bf783e1e0189d404aa1abe28",
       "kind": "abridgment",
-      "related": [
-        {
-          "relation": "abridgment_of",
-          "work_id": "work-0c395cb2781b4773010830d4"
-        }
-      ],
+      "scripture_subject": "Bhagavad Gita",
       "title": "Bhagavad Gita for Busy People"
     },
     {

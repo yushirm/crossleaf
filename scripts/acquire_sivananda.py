@@ -9,13 +9,14 @@ from http.client import HTTPException
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
@@ -102,10 +103,11 @@ class Client:
             if url in visited:
                 raise AcquisitionError(f"Publisher redirect loop at {url}")
             visited.add(url)
-            if self.deferred.get(origin(url), 0) > time.monotonic():
+            retry_at = self.deferred.get(origin(url), 0)
+            if retry_at - time.monotonic() > 60:
                 raise AcquisitionError("Origin deferred by a long Retry-After; try on a later run")
             delay = self.check_robots(url) if obey_robots else self.interval
-            self.sleep(max(0, self.next_request - time.monotonic()))
+            self.sleep(max(0, max(self.next_request, retry_at) - time.monotonic()))
             self.next_request = time.monotonic() + delay
             request = Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
             try:
@@ -129,12 +131,15 @@ class Client:
                 with self.open(url, obey_robots) as response:
                     return consume(response), response.url
             except HTTPError as error:
-                if error.code not in TRANSIENT or attempt == 3:
+                if error.code not in TRANSIENT:
                     raise
                 delay = retry_after(error.headers.get("Retry-After"))
+                if delay and (attempt == 3 or delay > 60):
+                    self.deferred[origin(error.geturl())] = time.monotonic() + delay
                 if delay is not None and delay > 60:
-                    self.deferred[origin(url)] = time.monotonic() + delay
                     raise AcquisitionError(f"HTTP {error.code}, server requested a {delay:.0f}s wait") from error
+                if attempt == 3:
+                    raise
             except (URLError, TimeoutError, ConnectionError, HTTPException, IncompleteDownload):
                 if attempt == 3:
                     raise
@@ -238,7 +243,21 @@ def archive_metadata(path, fmt):
         package = container.find(".//{*}rootfile")
         if package is None:
             raise AcquisitionError("EPUB container has no package reference")
-        root = ElementTree.fromstring(archive.read(package.attrib["full-path"]))
+        package_path = package.attrib["full-path"]
+        root = ElementTree.fromstring(archive.read(package_path))
+        if root.tag.rsplit("}", 1)[-1] != "package":
+            raise AcquisitionError("EPUB package has an invalid root element")
+        manifest = {item.get("id"): item.get("href") for item in root.findall("{*}manifest/{*}item")}
+        spine = root.findall("{*}spine/{*}itemref")
+        names = set(archive.namelist())
+        if not spine:
+            raise AcquisitionError("EPUB package has no reading order")
+        for item in spine:
+            href = manifest.get(item.get("idref"))
+            entry = urlsplit(href or "")
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(package_path), unquote(entry.path)))
+            if not href or entry.scheme or entry.netloc or path not in names:
+                raise AcquisitionError("EPUB reading order references a missing or external resource")
         metadata = {}
         for key in ("rights", "publisher", "date", "language", "creator", "title"):
             values = [element.text.strip() for element in root.findall(f"{{*}}metadata/{{*}}{key}")
@@ -409,6 +428,9 @@ def add_records(data, records):
         stored = data["works"].setdefault(work["id"], work)
         if work["kind"]:
             stored.update(kind=work["kind"], author_role=work["author_role"])
+        if work.get("scripture_subject"):
+            stored["scripture_subject"] = work["scripture_subject"]
+            stored.pop("related", None)
         if work["title"] != stored["title"]:
             aliases = stored.setdefault("alternate_titles", [])
             if work["title"] not in aliases:
@@ -534,21 +556,34 @@ def discover(client, data):
     return discovered_files, errors
 
 
+def previously_listed_files(data):
+    if "active_file_ids" not in data:
+        return set()
+    return data["files"].keys() - set(data["active_file_ids"])
+
+
 def reconcile(data):
     editions = data["editions"].values()
-    direct = {edition["work_id"] for edition in editions if edition["availability"] == "direct"}
+    inactive = previously_listed_files(data)
+    active_editions = {file["edition_id"] for file in data["files"].values() if file["id"] not in inactive}
+    direct_editions = {edition["id"] for edition in editions
+                       if edition["availability"] == "direct" and edition["id"] in active_editions}
+    direct = {edition["work_id"] for edition in editions if edition["id"] in direct_editions}
     online = {edition["work_id"] for edition in editions if edition["availability"] == "online_reading"}
     listed = {edition["work_id"] for edition in editions if edition["availability"] == "catalogue_only"}
+    previous = {edition["work_id"] for edition in editions
+                if edition["availability"] == "direct" and edition["id"] not in direct_editions}
     historic = {work["id"] for work in data["works"].values() if work.get("historical_source_url")}
     return {
         "works": len(data["works"]),
         "editions_and_listings": len(editions),
-        "direct_editions": sum(edition["availability"] == "direct" for edition in editions),
+        "direct_editions": len(direct_editions),
         "direct_works": len(direct),
         "catalogue_works": len(listed),
         "historical_works": len(historic),
         "online_reading_only_works": sorted(online - direct),
-        "catalogue_only_works": sorted((listed | historic) - direct - online),
+        "previously_listed_only_works": sorted(previous - direct - online),
+        "catalogue_only_works": sorted((listed | historic) - direct - online - previous),
     }
 
 
@@ -557,25 +592,36 @@ def public_catalogue(data):
     def fields(record, *keys):
         return {key: record[key] for key in keys if key in record}
 
+    inactive = previously_listed_files(data)
+    active_editions = {file["edition_id"] for file in data["files"].values() if file["id"] not in inactive}
+
+    def public_edition(edition):
+        displayed = fields(edition, "id", "work_id", "title", "language", "publisher", "publication_date",
+                           "variant", "kind", "catalogue_code", "source_urls", "availability", "attributions")
+        displayed["rights"] = fields(edition["rights"], "local_access", "public_redistribution",
+                                     "evidence_url", "notice_url", "translation_permission_notice_url")
+        if edition["availability"] == "direct" and edition["id"] not in active_editions:
+            displayed["availability"] = "previously_listed"
+            displayed["rights"]["local_access"] = None
+        return displayed
+
     return {
         "schema_version": data["schema_version"],
         "works": [
             fields(work, "id", "title", "author", "kind", "author_role", "alternate_titles",
-                   "related", "historical_title", "historical_source_url")
+                   "related", "scripture_subject", "historical_title", "historical_source_url")
             for work in sorted(data["works"].values(), key=lambda work: work["id"])
         ],
         "editions": [
-            {
-                **fields(edition, "id", "work_id", "title", "language", "publisher", "publication_date",
-                         "variant", "kind", "catalogue_code", "source_urls", "availability", "attributions"),
-                "rights": fields(edition["rights"], "local_access", "public_redistribution",
-                                 "evidence_url", "notice_url", "translation_permission_notice_url"),
-            }
+            public_edition(edition)
             for edition in sorted(data["editions"].values(), key=lambda edition: edition["id"])
         ],
         "files": [
-            fields(file, "id", "edition_id", "source_url", "download_url", "listed_url", "format",
-                   "component_title", "component_order", "representation")
+            {
+                **fields(file, "id", "edition_id", "source_url", "download_url", "listed_url", "format",
+                         "component_title", "component_order", "representation"),
+                **({"availability": "previously_listed"} if file["id"] in inactive else {}),
+            }
             for file in sorted(data["files"].values(), key=lambda file: file["id"])
         ],
         "source_urls": sorted(data["sources"]),
@@ -609,19 +655,29 @@ def audit(root, data):
 
 def report(root, data, source_errors, run):
     files = data["files"].values()
-    acquired_editions = {file["edition_id"] for file in files
-                         if file["status"] in {"downloaded", "duplicate"}}
+    inactive = previously_listed_files(data)
+    complete_files, complete_components, missing_components = set(), set(), set()
+    for file in files:
+        edition_id = file["edition_id"]
+        present = file["status"] in {"downloaded", "duplicate"}
+        if "component_order" in file:
+            (complete_components if present else missing_components).add(edition_id)
+        elif present:
+            complete_files.add(edition_id)
+    acquired_editions = complete_files | (complete_components - missing_components)
     totals = reconcile(data)
     totals.update({
         "file_urls": len(files),
         "acquired_works": len({data["editions"][edition_id]["work_id"] for edition_id in acquired_editions}),
         "acquired_editions": len(acquired_editions),
+        "partial_editions": sorted(complete_components - acquired_editions),
         "downloaded": sum(file["status"] == "downloaded" for file in files),
         "duplicates": sum(file["status"] == "duplicate" for file in files),
-        "pending": sum(file["status"] == "pending" for file in files),
+        "pending": sum(file["status"] == "pending" and file["id"] not in inactive for file in files),
+        "previously_listed_files": len(inactive),
         "failures": [{"url": file["download_url"], "error": file["error"],
                       "title": data["editions"][file["edition_id"]]["title"]} for file in files
-                     if file["status"] == "failed"],
+                     if file["status"] == "failed" and (file["id"] not in inactive or file.get("local_path"))],
         "stored_bytes": sum(file["size_bytes"] for file in files if file["status"] == "downloaded"),
         "free_disk_bytes": shutil.disk_usage(root).free,
         "finished_at": utc_now(),
@@ -638,9 +694,13 @@ def run_acquisition(args, root):
     if args.cached or args.verify:
         if not state_path.exists():
             raise AcquisitionError("No local catalogue yet. Run discovery first.")
-        discovered_files, source_errors = set(data["files"]), {}
+        if args.cached and "active_file_ids" not in data:
+            raise AcquisitionError("No complete discovery is cached. Run discovery first.")
+        discovered_files, source_errors = set(data.get("active_file_ids", ())), {}
     else:
         discovered_files, source_errors = discover(client, data)
+        if not source_errors:
+            data["active_file_ids"] = sorted(discovered_files)
     # Existing files survive index changes; only currently authorized URLs are
     # acquired by default. --cached explicitly reuses saved authorization.
     files = data["files"].values()
@@ -676,7 +736,7 @@ def run_acquisition(args, root):
     summary = report(root, data, source_errors, run)
     write_json(checked_path(root, REPORT_PATH), summary)
     if args.export:
-        write_json(args.export.resolve(), public_catalogue(data))
+        write_json(args.export, public_catalogue(data))
     print(f"{summary['downloaded']} stored, {summary['duplicates']} duplicates, "
           f"{len(summary['failures'])} failed, {summary['pending']} pending, "
           f"{summary['stored_bytes']:,} bytes. Report: {root / REPORT_PATH}", flush=True)
@@ -698,6 +758,10 @@ def main():
     root = args.root.resolve()
     if root.is_relative_to(REPO) or any((parent / ".git").exists() for parent in (root, *root.parents)):
         parser.error("--root must be outside any Git checkout")
+    if args.export:
+        args.export = args.export.resolve()
+        if args.export.is_relative_to(root):
+            parser.error("--export must be outside the private corpus directory")
     try:
         root.mkdir(parents=True, exist_ok=True)
         with library_lock(checked_path(root, Path(".sivananda.lock"))):

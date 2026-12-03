@@ -86,15 +86,14 @@ ROLES = {
     "kingly science kingly secret": ("compilation", "source_author"),
     "daily readings": ("compilation", "source_author"),
     "moksha gita": ("original_work", "author"),
+    "pocket prayer book": ("compilation", "contributor_and_adviser"),
+    "sivananda gita": ("epistolary_autobiography", "author"),
     "sivananda vani": ("letters", "author"),
     "thought power": ("original_work", "author"),
     "thus awakens swami sivananda": ("compilation", "source_author"),
 }
 
-RELATED = {
-    "bhagavad gita for busy people": ("abridgment_of", "Bhagavad Gita"),
-    "kingly science kingly secret": ("commentary_on", "Bhagavad Gita"),
-}
+GITA_WORKS = {"bhagavad gita for busy people", "kingly science kingly secret"}
 
 
 def clean(text):
@@ -179,9 +178,8 @@ def book_record(title, source_url, publisher, language, variant, availability, *
     kind, role = ROLES.get(key, (None, "author"))
     work_id = stable_id("work", key)
     work = {"id": work_id, "title": title, "author": AUTHOR, "kind": kind, "author_role": role}
-    if key in RELATED:
-        relation, related_title = RELATED[key]
-        work["related"] = [{"relation": relation, "work_id": stable_id("work", title_key(related_title))}]
+    if key in GITA_WORKS:
+        work["scripture_subject"] = "Bhagavad Gita"
     edition_key = f"{work_id}|{publisher}|{language}|{code or variant}"
     edition = {
         "id": stable_id("edition", edition_key),
@@ -373,8 +371,12 @@ def india_catalogue(markup, source_url=CATALOGUE):
             detail = next((href for href, label in Markup(row).links if label == "More Information"), None)
             if detail:
                 detail = urljoin(source_url, detail).replace("http://www.dlshq.org/", DLS + "/", 1)
+            catalogue_code = clean(code[1])
+            attributions = {"commentator": "Swami Krishnananda"} if catalogue_code == "ES102" else None
             work, edition = book_record(title, source_url, INDIA_PUBLISHER, language, "catalogue listing",
-                                        "catalogue_only", code=clean(code[1]))
+                                        "catalogue_only", code=catalogue_code, attributions=attributions)
+            if attributions:
+                edition["kind"] = "commentary_edition"
             if detail:
                 edition["source_urls"].append(detail)
             yield work, edition, [], []

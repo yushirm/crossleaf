@@ -2,12 +2,14 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 from pathlib import Path
 import sys
 import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS.parent / "scripts"))
@@ -20,7 +22,7 @@ PDF = b"%PDF-1.4\nsynthetic test document\n%%EOF\n"
 
 
 @contextmanager
-def publisher():
+def publisher(redirect_target=None):
     calls = Counter()
 
     class Handler(BaseHTTPRequestHandler):
@@ -50,9 +52,15 @@ def publisher():
                     self.end_headers()
                     return
                 status, body, kind = responses["/book"]
-            elif self.path == "/redirect":
+            elif self.path == "/wait":
+                self.send_response(503)
+                if calls[self.path] == 4:
+                    self.send_header("Retry-After", "120")
+                self.end_headers()
+                return
+            elif self.path in {"/redirect", "/elsewhere"}:
                 self.send_response(302)
-                self.send_header("Location", "/blocked")
+                self.send_header("Location", redirect_target if self.path == "/elsewhere" else "/blocked")
                 self.end_headers()
                 return
             else:
@@ -148,6 +156,27 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaises(acquisition.AcquisitionError):
             acquisition.html_metadata(markup.encode(), None, "Sivananda Vani")
 
+    def test_related_scripture_is_distinct_from_a_catalogued_translation(self):
+        work, _ = sources.book_record("Bhagavad Gita for Busy People", sources.DOWNLOADS,
+                                      sources.INDIA_PUBLISHER, "English", "web release", "direct")
+        self.assertEqual(work["scripture_subject"], "Bhagavad Gita")
+        self.assertNotIn("related", work)
+
+    def test_checked_in_snapshot_has_linked_bibliography_and_public_file_fields(self):
+        snapshot = json.loads((TESTS.parent / "data/sivananda-catalogue.json").read_text(encoding="utf-8"))
+        works = {work["id"] for work in snapshot["works"]}
+        editions = {edition["id"] for edition in snapshot["editions"]}
+        self.assertEqual(len(works), len(snapshot["works"]))
+        self.assertEqual(len(editions), len(snapshot["editions"]))
+        self.assertEqual(len({file["id"] for file in snapshot["files"]}), len(snapshot["files"]))
+        self.assertTrue(all(edition["work_id"] in works for edition in snapshot["editions"]))
+        file_keys = {"id", "edition_id", "source_url", "download_url", "listed_url", "format",
+                     "component_title", "component_order", "representation", "availability"}
+        for file in snapshot["files"]:
+            self.assertLessEqual(file.keys(), file_keys)
+            self.assertIn(file["edition_id"], editions)
+            self.assertIn(acquisition.origin(file["download_url"]), sources.ORIGINS)
+
 
 class DownloadTests(unittest.TestCase):
     def test_unsafe_format_digest_and_path_are_rejected(self):
@@ -219,6 +248,32 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(calls["/retry"], 2)
             self.assertIn(3, delays)
 
+    def test_final_retry_after_defers_the_redirect_target_only(self):
+        with publisher() as (target, requests), publisher(target + "/wait") as (base, calls):
+            client = acquisition.Client({base, target}, 0, sleep=lambda _: None)
+            with self.assertRaisesRegex(acquisition.AcquisitionError, "120s wait"):
+                client.page(base + "/elsewhere")
+            with self.assertRaisesRegex(acquisition.AcquisitionError, "Origin deferred"):
+                client.page(target + "/book")
+            client.page(base + "/book")
+            self.assertEqual(requests["/wait"], 4)
+            self.assertEqual(requests["/book"], 0)
+            self.assertEqual(calls["/book"], 1)
+
+    def test_epub_reading_order_must_reference_a_packaged_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "book.epub"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("mimetype", "application/epub+zip")
+                archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+                archive.writestr("book.opf", '<package><manifest><item id="text" href="chapter.xhtml"/>'
+                                 '</manifest><spine><itemref idref="text"/></spine></package>')
+            with self.assertRaisesRegex(acquisition.AcquisitionError, "missing or external resource"):
+                acquisition.validate(path, "epub", "Example book", None)
+            with ZipFile(path, "a") as archive:
+                archive.writestr("chapter.xhtml", "<html><body>Example chapter</body></html>")
+            self.assertEqual(acquisition.validate(path, "epub", "Example book", None), {})
+
     def test_resume_skips_complete_files_and_preserves_rights(self):
         args = argparse.Namespace(cached=True, verify=False, discover_only=False, limit=None, export=None)
         with publisher() as (base, calls), tempfile.TemporaryDirectory() as folder:
@@ -229,6 +284,7 @@ class DownloadTests(unittest.TestCase):
             edition["rights"]["private_notes"] = "Example local review"
             file = record(base, "/html", "html", edition)
             acquisition.add_records(state, [(work, edition, [file], [])])
+            state["active_file_ids"] = [file["id"]]
             acquisition.write_json(root / acquisition.CATALOGUE_PATH, state)
             client = acquisition.Client({base}, 0)
             with patch.object(acquisition, "Client", return_value=client):
@@ -246,3 +302,50 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(public["download_url"], base + "/html")
             self.assertNotIn("document_metadata", public)
             self.assertNotIn("local_path", public)
+
+    def test_cached_run_does_not_download_a_delisted_file(self):
+        args = argparse.Namespace(cached=True, verify=False, discover_only=False, limit=None, export=None)
+        with publisher() as (base, calls), tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            state = acquisition.read_catalogue(root / acquisition.CATALOGUE_PATH)
+            work, edition = sources.book_record("Thought Power", base, "Example Publisher",
+                                                "English", "web release", "direct")
+            file = record(base, "/book", edition=edition)
+            acquisition.add_records(state, [(work, edition, [file], [])])
+            state["active_file_ids"] = []
+            acquisition.write_json(root / acquisition.CATALOGUE_PATH, state)
+            with patch.object(acquisition, "Client", return_value=acquisition.Client({base}, 0)):
+                self.assertFalse(acquisition.run_acquisition(args, root))
+            self.assertFalse(calls)
+            snapshot = acquisition.public_catalogue(state)
+            self.assertEqual(snapshot["files"][0]["availability"], "previously_listed")
+            self.assertEqual(snapshot["editions"][0]["availability"], "previously_listed")
+            self.assertEqual(snapshot["reconciliation"]["direct_works"], 0)
+
+    def test_export_cannot_replace_private_catalogue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            state_path = root / acquisition.CATALOGUE_PATH
+            acquisition.write_json(state_path, {"untouched": True})
+            with patch.object(sys, "argv", ["acquire_sivananda.py", "--root", str(root),
+                                            "--export", str(state_path)]):
+                with self.assertRaises(SystemExit) as error:
+                    acquisition.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), {"untouched": True})
+
+    def test_report_distinguishes_partial_html_editions(self):
+        args = {"attempted": 0}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            state = acquisition.read_catalogue(root / acquisition.CATALOGUE_PATH)
+            work, edition = sources.book_record("Thought Power", "https://example.test", "Example Publisher",
+                                                "German", "web release", "direct")
+            host = "https://example.test"
+            first = dict(record(host, "/first", "html", edition), component_order=1)
+            second = dict(record(host, "/second", "html", edition), component_order=2)
+            acquisition.add_records(state, [(work, edition, [first, second], [])])
+            state["files"][first["id"]].update(status="downloaded", size_bytes=123)
+            report = acquisition.report(root, state, {}, args)
+            self.assertEqual(report["acquired_editions"], 0)
+            self.assertEqual(report["partial_editions"], [edition["id"]])
