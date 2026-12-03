@@ -1,5 +1,7 @@
 # English-first local compilation
 
+For the current laptop results, sample and resume commands, and the Study Desk verification command, see [corpus refinement](sivananda-refinement.md).
+
 Default study search excludes identifiable publication matter and blocks explicitly marked as part of a TOC (`role="doc-toc"` or EPUB `epub:type="toc"`). The compiler does not infer membership from a heading, a fragment link or a document base URL. Unmarked TOC entries, including EPUB continuations, remain searchable to avoid hiding teachings. The toggle and source navigation still include labelled blocks.
 
 An ordered HTML set is incomplete if an active component is missing for a catalogue-known position, even if the missing URL is retired. Retired files are not read or restored. An active replacement at the same position or a complete alternate format can still supply the edition.

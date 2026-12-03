@@ -26,9 +26,35 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   for (const concept of concepts.values()) {
     require(nonempty(concept.label) && Array.isArray(concept.aliases) && concept.aliases.every(nonempty), 'Invalid concept: ' + concept.id);
   }
+  const seenHeadings = new Map();
   for (const passage of passages.values()) {
     require(works.has(passage.workId) && nonempty(passage.locator) && nonempty(passage.text), 'Invalid passage: ' + passage.id);
     if ('role' in passage) require(['publication', 'contents'].includes(passage.role), 'Invalid structural passage role: ' + passage.id);
+    if ('structure' in passage) {
+      const structure = passage.structure;
+      const error = 'Invalid passage structure: ' + passage.id;
+      require(structure && typeof structure === 'object' && !Array.isArray(structure), error);
+      const { headingLevel, headings, lines, kind, element } = structure;
+      if ('headingLevel' in structure) require(Number.isInteger(headingLevel) && headingLevel >= 1 && headingLevel <= 6, error);
+      if ('lines' in structure) require(Array.isArray(lines) && lines.every(line => typeof line === 'string') &&
+        lines.filter(Boolean).length > 1 && lines.filter(Boolean).join(' ') === passage.text, error);
+      if ('kind' in structure) require(['contents', 'footnote', 'editorial', 'references', 'verse'].includes(kind), error);
+      if ('element' in structure) require(['li', 'td', 'th', 'pre', 'blockquote'].includes(element), error);
+      if ('headings' in structure) {
+        require(Array.isArray(headings), error);
+        let level = 0;
+        for (const id of headings) {
+          const parent = seenHeadings.get(id);
+          // Older v1 packs could carry heading context across EPUB members.
+          // Validate the reference, but don't reject these still-readable packs.
+          require(parent && parent.workId === passage.workId && nonempty(passage.source?.fileId) &&
+            parent.source?.fileId === passage.source.fileId && parent.structure.headingLevel > level, error);
+          level = parent.structure.headingLevel;
+        }
+        if (headingLevel !== undefined) require(level < headingLevel, error);
+      }
+      if (headingLevel && !passage.role) seenHeadings.set(passage.id, passage);
+    }
     require(Array.isArray(passage.conceptIds) && new Set(passage.conceptIds).size === passage.conceptIds.length && passage.conceptIds.every(id => concepts.has(id)), 'Invalid passage concepts: ' + passage.id);
   }
   for (const edge of relationships.values()) {
