@@ -8,6 +8,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompiledLibrary, adjacentPassages } from './core.mjs';
 
+import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -309,4 +311,61 @@ test('study search excludes labelled structural blocks but preserves source navi
   assert.equal(adjacentPassages(corpus, 'front').next.id, 'toc');
   data.passages[0].role = 'discard';
   assert.throws(() => validateCorpus(data), /Invalid structural passage role/);
+});
+
+
+function vocabularyFixture() {
+  const data = copy();
+  data.concepts = [];
+  data.relationships = [];
+  data.works.push({ ...data.works[0], id: 'second', title: 'Karma Yoga title only' });
+  data.passages = [
+    { id: 'literal', workId: 'demo', locator: 'one', text: 'An example: KARMA–YOGA, and Vaira\u0304gya.', conceptIds: [] },
+    { id: 'substring', workId: 'demo', locator: 'two', text: 'Karmayogam and avairagya are not exact tokens.', conceptIds: [] },
+    { id: 'punctuation', workId: 'demo', locator: 'three', text: 'Karma. Yoga.', conceptIds: [] },
+    { id: 'structural', workId: 'demo', locator: 'four', text: 'Karma Yoga', role: 'contents', conceptIds: [] },
+    { id: 'indic', workId: 'second', locator: 'five', text: 'Example: कर्मयोग and कर्म.', conceptIds: [] },
+    { id: 'metadata', workId: 'second', locator: 'Karma Yoga', text: 'No relevant terms.', conceptIds: [] },
+    { id: 'joined', workId: 'second', locator: 'six', text: 'Karmayoga', conceptIds: [] },
+    { id: 'accent', workId: 'second', locator: 'seven', text: 'Vairāgya and Moksha', conceptIds: [] }
+  ];
+  return validateCorpus(data);
+}
+
+test('source-only imports gain a search vocabulary without changing source records or relationships', () => {
+  const source = vocabularyFixture();
+  const enriched = withStudyVocabulary(source);
+  assert.equal(source.concepts.size, 0);
+  assert.equal(enriched.concepts.size, 14);
+  assert.equal(enriched.passages, source.passages);
+  assert.equal(enriched.relationships.size, 0);
+  assert.equal(enriched.works, source.works);
+  assert(source.passages.values().next().value.conceptIds.length === 0);
+  assert.equal(searchCorpus(enriched, 'dispassion').concepts[0].id, 'vocabulary-vairagya');
+  const supplied = validateCorpus(copy());
+  assert.equal(withStudyVocabulary(supplied), supplied);
+});
+
+test('literal mentions use whole words, supported phrase separators and original UTF-16 spans', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const matches = vocabularyMentions(corpus, 'vocabulary-karma-yoga');
+  assert.deepEqual(matches.map(m => m.passage.id), ['literal', 'indic', 'joined']);
+  assert.deepEqual(matches.map(m => m.quote), ['KARMA–YOGA', 'कर्मयोग', 'Karmayoga']);
+  for (const match of [...matches, ...vocabularyMentions(corpus, 'vocabulary-vairagya')]) {
+    assert.equal(match.passage.text.slice(match.start, match.end), match.quote);
+  }
+  assert.deepEqual(vocabularyMentions(corpus, 'vocabulary-vairagya').map(m => m.passage.id), ['literal', 'accent']);
+  assert.equal(vocabularyMentions(corpus, 'vocabulary-vairagya')[0].quote, 'Vaira\u0304gya');
+  assert.deepEqual(vocabularyMentions(corpus, 'vocabulary-karma-yoga', { workId: 'second' }).map(m => m.passage.id), ['indic', 'joined']);
+  assert.deepEqual(vocabularyMentions(corpus, 'vocabulary-karma-yoga', { includeStructural: true }).map(m => m.passage.id), ['literal', 'structural', 'indic', 'joined']);
+  assert.throws(() => vocabularyMentions(corpus, 'unknown'), /Unknown/);
+});
+
+test('vocabulary lookups are isolated between imports', () => {
+  const first = withStudyVocabulary(vocabularyFixture());
+  const second = withStudyVocabulary(vocabularyFixture());
+  second.passages.delete('literal');
+  assert.equal(vocabularyMentions(first, 'vocabulary-karma-yoga').length, 3);
+  assert.equal(vocabularyMentions(second, 'vocabulary-karma-yoga').length, 2);
+  assert.equal(first.relationships.size, 0);
 });

@@ -1,5 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
+import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
+
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
   const element = document.createElement(tag);
@@ -23,16 +25,18 @@ function beginImport() {
   return importController.signal;
 }
 
-function showPassage(passage, evidence) {
+function showPassage(passage, evidence, mention) {
   const work = corpus.works.get(passage.workId);
   const excerpt = make('blockquote');
   if (evidence) excerpt.append(document.createTextNode(evidence.before), make('mark', evidence.quote), document.createTextNode(evidence.after));
+  else if (mention) excerpt.append(document.createTextNode(passage.text.slice(0, mention.start)), make('mark', mention.quote), document.createTextNode(passage.text.slice(mention.end)));
   else excerpt.textContent = passage.text;
   const content = [
     make('h3', work.title), make('p', work.author + ' · ' + work.edition, 'meta'),
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
+  if (mention) content.unshift(make('p', 'Literal terminology match · not a reviewed concept association', 'unreviewed'));
   if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
   if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
@@ -93,8 +97,54 @@ function renderResults() {
   addList('Passages', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator);
 }
 
+function showVocabularyConcept(id, focus) {
+  const concept = corpus.concepts.get(id);
+  const mentions = vocabularyMentions(corpus, id, {
+    workId: byId('work-filter').value, includeStructural: byId('include-structural').checked
+  });
+  const graph = byId('graph');
+  const editions = new Set(mentions.map(match => match.passage.workId));
+  const list = make('ul');
+  const status = make('p', undefined, 'meta');
+  status.setAttribute('role', 'status');
+  const more = button('Show more mentions', () => appendBatch(true));
+  let shown = 0;
+  function appendBatch(moveFocus = false) {
+    const start = shown;
+    for (const match of mentions.slice(shown, shown + 50)) {
+      const { passage } = match;
+      const item = make('li');
+      const result = button(corpus.works.get(passage.workId).title + ' · ' + passage.locator,
+        () => showPassage(passage, undefined, match));
+      const before = passage.text.slice(Math.max(0, match.start - 55), match.start);
+      const after = passage.text.slice(match.end, match.end + 90);
+      const preview = make('span', undefined, 'result-preview');
+      preview.append(document.createTextNode((match.start > 55 ? '…' : '') + before),
+        make('mark', match.quote), document.createTextNode(after + (match.end + 90 < passage.text.length ? '…' : '')));
+      result.append(preview);
+      item.append(result);
+      list.append(item);
+    }
+    shown = list.children.length;
+    status.textContent = 'Showing ' + shown + ' of ' + mentions.length + ' matching passages';
+    more.hidden = shown === mentions.length;
+    if (moveFocus) list.children[start]?.firstElementChild?.focus();
+  }
+  graph.replaceChildren(make('h3', concept.label), make('p', concept.gloss),
+    make('p', 'Editorial search gloss · meanings depend on source and tradition.', 'meta'),
+    make('p', concept.aliases.join(' · '), 'meta'),
+    make('p', 'Unreviewed literal mentions · not a claim about doctrine or a verified relationship.', 'unreviewed'),
+    make('h3', 'Source mentions'),
+    make('p', mentions.length.toLocaleString() + ' matching passages across ' + editions.size + ' editions. Respects the edition and structural filters.', 'meta'),
+    status, list, more);
+  if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
+  appendBatch();
+  if (focus) byId('explore-title').focus();
+}
+
 function showConcept(id, focus = true) {
   selection = id;
+  if (corpus.studyVocabulary) return showVocabularyConcept(id, focus);
   const { concept, incoming, outgoing, passages } = conceptContext(corpus, id);
   const graph = byId('graph');
   const map = make('div', undefined, 'map');
@@ -136,7 +186,7 @@ function loadCorpus(input, demo = false) {
 }
 
 function showCorpus(validated, status) {
-  corpus = validated;
+  corpus = withStudyVocabulary(validated);
   byId('error').textContent = '';
   byId('status').textContent = status;
   const filter = byId('work-filter');
@@ -165,8 +215,13 @@ function showCorpus(validated, status) {
   }
 }
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
-byId('work-filter').addEventListener('change', () => { if (corpus) renderResults(); });
-byId('include-structural').addEventListener('change', () => { if (corpus) renderResults(); });
+function refreshFilters() {
+  if (!corpus) return;
+  renderResults();
+  if (corpus.studyVocabulary && selection) showConcept(selection, false);
+}
+byId('work-filter').addEventListener('change', refreshFilters);
+byId('include-structural').addEventListener('change', refreshFilters);
 byId('library').addEventListener('change', async event => {
   const files = Array.from(event.target.files);
   if (!files.length) return;

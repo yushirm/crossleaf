@@ -70,7 +70,7 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
 }
 
 // Fold Latin transliteration accents without removing vowel signs from Indic scripts.
-const normalise = value => value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').toLowerCase().trim();
+export const normalise = value => value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').toLowerCase().trim();
 // shortcut: cached linear search for a laptop-sized corpus; adopt an index if measured latency warrants it.
 const searchablePassages = new WeakMap();
 export function searchCorpus(corpus, query, { workId = '', includeStructural = false } = {}) {
@@ -82,7 +82,7 @@ export function searchCorpus(corpus, query, { workId = '', includeStructural = f
     })));
   }
   return {
-    concepts: [...corpus.concepts.values()].filter(c => matches(normalise([c.label, ...c.aliases].join(' ')))),
+    concepts: [...corpus.concepts.values()].filter(c => matches(normalise([c.label, ...c.aliases, corpus.studyVocabulary ? c.gloss : ''].join(' ')))),
     passages: searchablePassages.get(corpus)
       .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !passage.role) && matches(searchable))
       .map(({ passage }) => passage)

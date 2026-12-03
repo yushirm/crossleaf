@@ -12,6 +12,8 @@ python -m http.server 8000 --bind 127.0.0.1 --directory prototype
 
 Open http://127.0.0.1:8000. To search the acquired library, choose **Open compiled library folder** and select the sibling crossleaf-data directory once. The browser reads the current compilation report, acquisition catalogue and only the listed, hash-verified reader packs. It checks current local-access eligibility and source references before replacing the current corpus. Retired packs and originals are not opened. Selecting either picker again cancels the previous folder import before further reads; an already-started file read or hash may finish. Filter passages by edition and navigate adjacent passages within the same edition. Publication matter and contents labelled by the compiler are excluded from study search by default; check Include publication matter and contents to inspect them. Navigation retains every extracted block. Recompile older packs to enable classification. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
 
+For source-only imports, the built-in [study vocabulary](../docs/study-vocabulary.md) provides literal concept mentions with highlighted original text, separate from reviewed associations and relationships. Search by term or editorial gloss; edition and structural filters apply to mentions. The synthetic demo retains its supplied concept graph. No recompile is required.
+
 Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
 ```sh
@@ -29,4 +31,4 @@ Shortcut: 10 MiB per JSON pack and 128 MiB aggregate compiled-library import lim
 
 ## Roadmap status
 
-Foundation, acquisition and compiler are merged. Cross-edition library import is merged and confirmed on 48 acquired English editions. Conservative structural classification is in review; verify its coverage and extraction quality on the laptop collection. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.
+Foundation, acquisition and compiler are merged. Cross-edition library import is merged and confirmed on 48 acquired English editions. Conservative structural classification and corpus refinement are merged. The first study vocabulary and literal mention discovery increment is in review; representative real matches and source extraction quality still require verification. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.
