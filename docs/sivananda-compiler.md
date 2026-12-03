@@ -1,5 +1,9 @@
 # English-first local compilation
 
+Default study search excludes only conservative front matter and contents. The legacy contents heuristic stops at body headings or the first uncertain entry. It requires link-only text with a unique forward fragment in the same document; empty, self, missing, ambiguous and cross-file links remain searchable. An unmarked EPUB contents continuation in a different spine member is intentionally not inferred. This can leave real TOC entries searchable, but avoids hiding a new chapter. The toggle and source navigation still include structural blocks.
+
+An ordered HTML set is incomplete if an active component is missing for a catalogue-known position, even if the missing URL is retired. Retired files are not read or restored. An active replacement at the same position or a complete alternate format can still supply the edition.
+
 The acquisition catalogue is the input; no new downloads or network calls. Run from the repository root on the laptop after updating the checkout:
 
 ```powershell
