@@ -231,7 +231,7 @@ class CompilerTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
     def test_pdf_fallback_preserves_physical_pages(self):
-        self.add_pdf(["First synthetic page.", "Second synthetic page."])
+        self.add_pdf(["First synthetic page.", "Page 2 of 2 contains synthetic body text."])
         self.add_file("html", b"<html><body><main></main></body></html>")
         self.assertEqual(self.run_compiler()["editions"], [])
         report = self.run_compiler(pdf_fallback=True)
@@ -240,7 +240,7 @@ class CompilerTests(unittest.TestCase):
         self.assertTrue(entry["fallback_errors"])
         self.assertEqual(entry["image_only_covers"], [])
         pack = json.loads((self.root / entry["path"]).read_bytes())
-        self.assertEqual([p["text"] for p in pack["passages"]], ["First synthetic page.", "Second synthetic page."])
+        self.assertEqual([p["text"] for p in pack["passages"]], ["First synthetic page.", "Page 2 of 2 contains synthetic body text."])
         self.assertEqual([p["locator"] for p in pack["passages"]], ["PDF page 1", "PDF page 2"])
         self.assertEqual([p["source"]["page"] for p in pack["passages"]], [1, 2])
         self.assertTrue(all(p["source"]["member"] is None for p in pack["passages"]))
@@ -257,7 +257,7 @@ class CompilerTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
     def test_pdf_page_number_alone_rejects_scanned_body(self):
-        for footer in ("2", "Page 2", "- 2 -"):
+        for footer in ("2", "Page 2", "- 2 -", "Page 2 of 2", "2 / 2", "2/2", "PAGE 2 OF 2"):
             with self.subTest(footer=footer):
                 self.add_pdf(["First synthetic page.", footer], scanned_page=2)
                 report = self.run_compiler(pdf_fallback=True)
