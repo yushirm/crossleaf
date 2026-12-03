@@ -25,7 +25,7 @@ let notebookRequest = 0;
 
 function updateReviewStatus(message = '') {
   byId('review-status').textContent = reviews.size + ' local associations. ' +
-    (reviewsDirty ? 'Not yet exported. ' : '') + message;
+    (reviewsDirty ? 'Edited in this session; verify your private export before leaving. ' : '') + message;
 }
 
 function confirmReviewReplacement() {
@@ -116,8 +116,8 @@ function reviewEditor(passage, openedReview) {
     reviews.delete(key);
     reviewsDirty = true;
     updateReviewStatus();
-    loadExisting();
     if (selection) showConcept(selection, false);
+    showPassage(passage);
   });
   function loadExisting() {
     const existing = reviews.get(reviewKey(concept.value, passage.id));
@@ -140,9 +140,13 @@ function reviewEditor(passage, openedReview) {
     save.disabled = true;
     try {
       const span = sourceSelection(passage.text, source.selectionStart, source.selectionEnd);
-      const record = await makeReview(owner, { conceptId: concept.value, passageId: passage.id,
-        ...span, note: note.value, checkedOriginal: checked.checked });
+      const draft = { conceptId: concept.value, passageId: passage.id,
+        ...span, note: note.value, checkedOriginal: checked.checked };
+      const record = await makeReview(owner, draft);
       if (corpus !== owner || reviews !== previous || !form.isConnected) return;
+      if (concept.value !== draft.conceptId || note.value !== draft.note || checked.checked !== draft.checkedOriginal) {
+        throw new Error('Review changed during validation. Save again.');
+      }
       const key = reviewKey(record.conceptId, record.passageId);
       if (!reviews.has(key) && reviews.size >= REVIEW_LIMIT) throw new Error('Notebook limit reached. Export before starting another notebook.');
       reviews = new Map(reviews).set(key, record);
@@ -235,11 +239,12 @@ function showVocabularyConcept(id, focus) {
     more.hidden = shown === mentions.length;
     if (moveFocus) list.children[start]?.firstElementChild?.focus();
   }
+  const mentionHeading = make('h3', 'Source mentions');
   graph.replaceChildren(make('h3', concept.label), make('p', concept.gloss),
     make('p', 'Editorial search gloss · meanings depend on source and tradition.', 'meta'),
     make('p', concept.aliases.join(' · '), 'meta'),
     make('p', 'Unreviewed terminology matches · not a claim about doctrine or a verified relationship.', 'unreviewed'),
-    make('h3', 'Source mentions'),
+    mentionHeading,
     make('p', mentions.length.toLocaleString() + ' matching passages across ' + editions.size + ' editions. Respects the edition and structural filters.', 'meta'),
     status, list, more);
   const reviewed = [...reviews.values()].filter(record => record.conceptId === id &&
@@ -256,7 +261,7 @@ function showVocabularyConcept(id, focus) {
     reviewedList.append(item);
   }
   reviewSection.append(reviewedList);
-  graph.insertBefore(reviewSection, [...graph.children].find(element => element.textContent === 'Source mentions'));
+  graph.insertBefore(reviewSection, mentionHeading);
   if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
   appendBatch();
   if (focus) byId('explore-title').focus();
@@ -354,7 +359,7 @@ byId('export-reviews').addEventListener('click', () => {
   link.download = 'crossleaf-private-reviews.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  reviewsDirty = false;
+  // A browser download request is not proof that the file was saved.
   updateReviewStatus('Export requested. Verify the download and store it outside Git.');
 });
 byId('import-reviews').addEventListener('change', async event => {
