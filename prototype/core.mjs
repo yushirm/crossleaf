@@ -34,6 +34,7 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
     require(concepts.has(edge.from) && concepts.has(edge.to) && edge.from !== edge.to && nonempty(edge.label), 'Invalid relationship: ' + edge.id);
     require(['reviewed', 'unreviewed'].includes(edge.status), 'Invalid relationship status: ' + edge.id);
     if (edge.status === 'reviewed') require(nonempty(edge.reviewNote), 'Missing review rationale: ' + edge.id);
+    if ('reviewNote' in edge) require(nonempty(edge.reviewNote), 'Invalid review rationale: ' + edge.id);
     const passage = passages.get(edge.evidence?.passageId);
     const { start, end, quote } = edge.evidence ?? {};
     require(passage && nonempty(quote) && Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end <= passage.text.length && passage.text.slice(start, end) === quote, 'Evidence does not match source: ' + edge.id);
@@ -41,10 +42,14 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   return { works, concepts, passages, relationships };
 }
 
-const normalise = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+// Fold Latin transliteration accents without removing vowel signs from Indic scripts.
+const normalise = value => value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').toLowerCase().trim();
 export function searchCorpus(corpus, query) {
   const terms = normalise(query).split(/\s+/).filter(Boolean);
-  const matches = value => terms.every(term => normalise(value).includes(term));
+  const matches = value => {
+    const searchable = normalise(value);
+    return terms.every(term => searchable.includes(term));
+  };
   return {
     concepts: [...corpus.concepts.values()].filter(c => matches([c.label, ...c.aliases].join(' '))),
     passages: [...corpus.passages.values()].filter(p => matches([p.text, p.locator, corpus.works.get(p.workId).title].join(' ')))

@@ -40,12 +40,29 @@ function renderResults() {
   const addList = (title, entries, action, label) => {
     results.append(make('h3', title));
     const list = make('ul');
-    for (const entry of entries) {
-      const item = make('li');
-      item.append(button(label(entry), () => action(entry)));
-      list.append(item);
+    if (!entries.length) {
+      results.append(make('p', 'No matches.'));
+      return;
     }
-    results.append(entries.length ? list : make('p', 'No matches.'));
+    const batchSize = 50;
+    let shown = 0;
+    const count = make('p', undefined, 'meta');
+    count.setAttribute('role', 'status');
+    const more = button('Show more ' + title.toLowerCase(), () => appendBatch(true));
+    function appendBatch(moveFocus = false) {
+      const start = shown;
+      for (const entry of entries.slice(shown, shown + batchSize)) {
+        const item = make('li');
+        item.append(button(label(entry), () => action(entry)));
+        list.append(item);
+      }
+      shown = list.children.length;
+      count.textContent = 'Showing ' + shown + ' of ' + entries.length;
+      more.hidden = shown === entries.length;
+      if (moveFocus) list.children[start]?.firstElementChild?.focus();
+    }
+    results.append(count, list, more);
+    appendBatch();
   };
   addList('Concepts', found.concepts, c => showConcept(c.id), c => c.label);
   addList('Passages', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator);

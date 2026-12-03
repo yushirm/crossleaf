@@ -77,3 +77,33 @@ test('explicit evidence offsets select the intended repeated quote', () => {
   assert.equal(evidence.before.length, edge.evidence.start);
   assert.equal(evidence.after, '');
 });
+
+test('Latin accent folding preserves Devanagari vowel signs in concepts and passages', () => {
+  const data = copy();
+  data.concepts.push({ id: 'child', label: 'बाल', aliases: [] }, { id: 'strength', label: 'बल', aliases: [] });
+  data.passages.push(
+    { id: 'child-p', workId: 'demo', locator: 'Child', text: 'बाल', conceptIds: ['child'] },
+    { id: 'strength-p', workId: 'demo', locator: 'Strength', text: 'बल', conceptIds: ['strength'] }
+  );
+  const corpus = validateCorpus(data);
+  for (const [query, id] of [['बाल', 'child'], ['बल', 'strength']]) {
+    const found = searchCorpus(corpus, query);
+    assert.deepEqual(found.concepts.map(c => c.id), [id]);
+    assert.deepEqual(found.passages.map(p => p.id), [id + '-p']);
+  }
+  assert.equal(searchCorpus(corpus, 'abhyasa').concepts[0].id, 'abhyasa');
+  assert.equal(searchCorpus(corpus, 'abhyāsa'.normalize('NFD')).concepts[0].id, 'abhyasa');
+});
+
+test('optional review notes must be nonempty strings', () => {
+  for (const value of [{ text: 'Needs review' }, null, '', '  ', 123]) {
+    const data = copy();
+    data.relationships[1].reviewNote = value;
+    assert.throws(() => validateCorpus(data), /Invalid review rationale/);
+  }
+  const data = copy();
+  delete data.relationships[1].reviewNote;
+  assert.doesNotThrow(() => validateCorpus(data));
+  delete data.relationships[0].reviewNote;
+  assert.throws(() => validateCorpus(data), /Missing review rationale/);
+});
