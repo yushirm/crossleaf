@@ -98,7 +98,7 @@ class RefinementTests(unittest.TestCase):
                               b'<p><a href="#b">Standalone source link</a></p><p id="b">Study text.</p></body></html>')
         report = self.run_compiler()
         pack = json.loads((self.root / report['editions'][0]['path']).read_bytes())
-        self.assertEqual([p.get('role') for p in pack['passages']], ['contents', 'contents', None, None])
+        self.assertEqual([p.get('role') for p in pack['passages']], [None, 'contents', None, None])
 
     def test_toc_only_preferred_representation_does_not_block_fallback(self):
         self.cover_fixture(('toc.xhtml', '<html><body><nav role="doc-toc"><p>Outline</p></nav></body></html>'))

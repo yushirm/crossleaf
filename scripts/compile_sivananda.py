@@ -45,16 +45,12 @@ class PassageParser(HTMLParser):
         self.start_tags = Counter()
         self.buffers = {"body": [], "content": []}
         self.blocks = {"body": [], "content": []}
-        self.block_links = {"body": [], "content": []}
-        self.links = {"body": set(), "content": set()}
-        self.targets = {"body": defaultdict(list), "content": defaultdict(list)}
         self.structure = {"body": [], "content": []}
-        self.text_outside_link = {"body": False, "content": False}
         self.has_content = False
 
     def scope(self):
         if any(hidden or (tag in IGNORE and (tag, kind) not in {("nav", "contents"), ("aside", "footnote")})
-               for tag, _, hidden, _, kind in self.stack):
+               for tag, _, hidden, kind in self.stack):
             return None
         if not any(tag == "body" for tag, *_ in self.stack):
             return None
@@ -68,11 +64,8 @@ class PassageParser(HTMLParser):
             text = " ".join("".join(part if part is not None else "\n" for part in buffer).split())
             if text:
                 self.blocks[scope].append(text)
-                heading = any(tag in HEADINGS for tag, *_ in self.stack)
-                links = self.links[scope]
-                self.block_links[scope].append(tuple(links) if not (heading or self.text_outside_link[scope]) else ())
                 tag = next((item[0] for item in reversed(self.stack) if item[0] in BLOCKS), None)
-                kind = next((item[4] for item in reversed(self.stack) if item[4]), None)
+                kind = next((item[3] for item in reversed(self.stack) if item[3]), None)
                 structure = {}
                 if self.in_supplement():
                     structure["_supplemental"] = True
@@ -90,8 +83,6 @@ class PassageParser(HTMLParser):
                         structure["lines"] = lines
                 self.structure[scope].append(structure)
             buffer.clear()
-            self.links[scope].clear()
-            self.text_outside_link[scope] = False
 
     def handle_starttag(self, tag, attrs):
         self.start_tags[tag] += 1
@@ -106,22 +97,16 @@ class PassageParser(HTMLParser):
         attrs = dict(attrs)
         content = tag == "main" or "post-content" in (attrs.get("class") or "").split()
         hidden = "hidden" in attrs
-        href = attrs.get("href") or ""
-        # Only a verified, forward destination in this document is TOC evidence.
-        fragment = unquote(href[1:]) if tag == "a" and href.startswith("#") else ""
         kind = None
         # Block semantics can label a passage; inline roles must not split its text.
-        if tag in BLOCKS or tag in {"nav", "aside"}:
+        if tag in BLOCKS or tag in {"nav", "aside", "main"}:
             roles = (attrs.get("role") or "").split()
             epub_types = (attrs.get(EPUB_TYPE) or "").split()
             kind = next((SEMANTICS[value] for value in epub_types +
                          [role[4:] for role in roles if role.startswith("doc-")] if value in SEMANTICS), None)
-        self.stack.append((tag, content, hidden, fragment, kind))
-        if scope := self.scope():
-            if content and not self.in_supplement():
-                self.has_content = True
-            for target in {attrs.get("id"), attrs.get("name") if tag == "a" else None} - {None, ""}:
-                self.targets[scope][target].append(len(self.blocks[scope]))
+        self.stack.append((tag, content, hidden, kind))
+        if content and self.scope() and not self.in_supplement():
+            self.has_content = True
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -139,21 +124,13 @@ class PassageParser(HTMLParser):
     def handle_data(self, data):
         if scope := self.scope():
             self.buffers[scope].append(data)
-            if data.strip():
-                if link := next((item[3] for item in reversed(self.stack) if item[0] == "a"), ""):
-                    self.links[scope].add(link)
-                else:
-                    self.text_outside_link[scope] = True
 
     def result(self, *, with_structure=False):
         self.close()
         self.flush()
         scope = "content" if self.has_content else "body"
         if with_structure:
-            targets = self.targets[scope]
-            return [(text, bool(links) and all(len(targets[link]) == 1 and
-                     index < targets[link][0] < len(self.blocks[scope]) for link in links), structure)
-                    for index, (text, links, structure) in enumerate(zip(self.blocks[scope], self.block_links[scope], self.structure[scope]))]
+            return list(zip(self.blocks[scope], self.structure[scope]))
         return self.blocks[scope]
 
 
@@ -323,20 +300,14 @@ def publication_block(text, work, edition):
 
 def classify_markup_blocks(blocks, work, edition, *, leading):
     """Retain all source blocks; label only identifiable publication matter and contents."""
-    in_contents = False
-    for text, link_only, structure in blocks:
+    for text, structure in blocks:
         if structure.get("kind") == "contents":
-            leading = in_contents = False
+            leading = False
             role = "contents"
-        elif leading and not in_contents and text.casefold() in {"contents", "table of contents"}:
-            in_contents = True
-            role = "contents"
-        elif in_contents and link_only:
-            role = "contents"
-        elif leading and not in_contents and publication_block(text, work, edition):
+        elif leading and publication_block(text, work, edition):
             role = "publication"
         else:
-            leading = in_contents = False
+            leading = False
             role = None
         yield text, role, structure
 
