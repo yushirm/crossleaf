@@ -19,6 +19,8 @@ Compiler follow-ups #10 and #11 are merged. They preserved 48 of 49 English edit
 
 Cross-edition search is merged. Keep the existing compiler, defer broad OCR and automatic semantic tagging, and retain Docling only as a candidate for specialist PDF extraction. Refine the corpus progressively as the knowledge atlas develops: start with a reviewed Hindu concept vocabulary and a small set of evidence-bound passage associations. Where the atlas exposes a concrete gap, verify the affected passages against the originals and record source-linked annotations without replacing the underlying text or passage IDs. Keep non-English processing deferred and do not generate automatic doctrinal edges.
 
+First knowledge-layer increment: [study vocabulary and literal discovery](study-vocabulary.md) adds 14 editorial search entries and exact source-span candidates for source-only imports. This is not a reviewed ontology; no relationships are generated. Verify representative real matches before recording reviewed concept associations.
+
 Select the simplest stack after a small experiment with representative documents. Prefer local files or SQLite/full-text search before introducing servers or graph databases. Use an ordinary 2D accessible interface and a simple data model. Build one complete workflow: import -> search -> concept -> evidence -> original passage. Do not require an API key. Keep the original text separate from derived indexes.
 
 Acceptance checks:
