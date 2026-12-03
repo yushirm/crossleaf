@@ -1,6 +1,6 @@
 // Editorial search vocabulary, not a claim about doctrine or a reviewed ontology.
 // See docs/study-vocabulary.md for selection sources and limitations.
-import { normalise } from './core.mjs';
+import { normalise, normaliseVocabulary } from './core.mjs';
 
 const entries = [
   ['abhyasa', 'Abhyāsa', 'Sustained practice', ['अभ्यास']],
@@ -29,12 +29,12 @@ export function withStudyVocabulary(corpus) {
   return { ...corpus, concepts, studyVocabulary: true };
 }
 
-const words = text => [...text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map(match => ({
-  value: normalise(match[0]), start: match.index, end: match.index + match[0].length
+const words = text => [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu)].map(match => ({
+  value: normaliseVocabulary(match[0]), start: match.index, end: match.index + match[0].length
 }));
 
 function firstMention(text, alternatives) {
-  const folded = normalise(text);
+  const folded = normaliseVocabulary(text);
   if (!alternatives.some(parts => folded.includes(parts[0]))) return;
   const tokens = words(text);
   for (let index = 0; index < tokens.length; index++) {

@@ -369,3 +369,17 @@ test('vocabulary lookups are isolated between imports', () => {
   assert.equal(vocabularyMentions(second, 'vocabulary-karma-yoga').length, 2);
   assert.equal(first.relationships.size, 0);
 });
+
+
+test('vocabulary handles dash variants and Indic join controls without matching part of a compound', () => {
+  const source = vocabularyFixture();
+  source.passages.set('joiner', { id: 'joiner', workId: 'demo', locator: 'eight', text: 'कर्म\u200dयोग', conceptIds: [] });
+  const corpus = withStudyVocabulary(source);
+  for (const query of ['Karma–Yoga', 'Karma‑Yoga', 'Karma   Yoga', 'कर्म\u200dयोग']) {
+    assert(searchCorpus(corpus, query).concepts.some(c => c.id === 'vocabulary-karma-yoga'));
+  }
+  const match = vocabularyMentions(corpus, 'vocabulary-karma-yoga').find(m => m.passage.id === 'joiner');
+  assert.equal(match.quote, 'कर्म\u200dयोग');
+  assert.equal(match.passage.text.slice(match.start, match.end), match.quote);
+  assert(!vocabularyMentions(corpus, 'vocabulary-karma').some(m => m.passage.id === 'joiner'));
+});

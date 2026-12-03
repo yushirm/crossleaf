@@ -71,18 +71,24 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
 
 // Fold Latin transliteration accents without removing vowel signs from Indic scripts.
 export const normalise = value => value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').toLowerCase().trim();
+// Study vocabulary accepts orthographic variants without changing ordinary text search.
+export const normaliseVocabulary = value => normalise(value.replace(/[\u200c\u200d]/g, '')).replace(/[\s\p{Pd}]+/gu, ' ');
+
 // shortcut: cached linear search for a laptop-sized corpus; adopt an index if measured latency warrants it.
 const searchablePassages = new WeakMap();
 export function searchCorpus(corpus, query, { workId = '', includeStructural = false } = {}) {
   const terms = normalise(query).split(/\s+/).filter(Boolean);
   const matches = value => terms.every(term => value.includes(term));
+  const vocabularyTerms = corpus.studyVocabulary ? normaliseVocabulary(query).split(/\s+/).filter(Boolean) : [];
   if (!searchablePassages.has(corpus)) {
     searchablePassages.set(corpus, [...corpus.passages.values()].map(p => ({
       passage: p, searchable: normalise([p.text, p.locator, corpus.works.get(p.workId).title].join(' '))
     })));
   }
   return {
-    concepts: [...corpus.concepts.values()].filter(c => matches(normalise([c.label, ...c.aliases, corpus.studyVocabulary ? c.gloss : ''].join(' ')))),
+    concepts: [...corpus.concepts.values()].filter(c => corpus.studyVocabulary
+      ? vocabularyTerms.every(term => normaliseVocabulary([c.label, ...c.aliases, c.gloss].join(' ')).includes(term))
+      : matches(normalise([c.label, ...c.aliases].join(' ')))),
     passages: searchablePassages.get(corpus)
       .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !passage.role) && matches(searchable))
       .map(({ passage }) => passage)
