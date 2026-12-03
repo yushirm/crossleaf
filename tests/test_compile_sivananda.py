@@ -8,7 +8,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compile_sivananda import compile_library, html_blocks, epub_documents
+from compile_sivananda import compile_library, html_blocks, epub_documents, inspect_skipped_html
 from acquire_sivananda import write_json
 
 EDITION = "edition-" + "a" * 24
@@ -83,9 +83,8 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(pack["passages"][0]["source"]["member"], "OPS/b.xhtml")
         self.assertEqual(pack["works"][0]["rightsNotice"].count("Publisher notice"), 1)
 
-    def cover_fixture(self, first, second=None, *, guide_cover=None):
+    def cover_fixture(self, *chapters, guide_cover=None):
         source = self.root / "cover-fixture.epub"
-        chapters = [first, second or ("chapter.xhtml", "<html><body><p>Actual chapter.</p></body></html>")]
         with ZipFile(source, "w") as archive:
             archive.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
             manifest = "".join(f'<item id="c{i}" href="{name}" media-type="application/xhtml+xml"/>' for i, (name, _) in enumerate(chapters))
@@ -97,9 +96,10 @@ class CompilerTests(unittest.TestCase):
         return self.add_file("epub", source.read_bytes())
 
     def test_image_only_cover_is_reported_without_fallback(self):
-        for name in ("titlepage.xhtml", "Book-cover.xhtml", "front.xhtml"):
+        for name in ("titlepage.xhtml", "Book-cover.xhtml", "Title.xhtml", "front.xhtml"):
             with self.subTest(name=name):
                 self.cover_fixture((name, '<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg"><title>Front cover</title><desc>Cover illustration</desc><image href="cover.jpg"/></svg></body></html>'),
+                                   ("chapter.xhtml", "<html><body><p>Actual chapter.</p></body></html>"),
                                    guide_cover=name if name == "front.xhtml" else None)
                 self.add_file("html", HTML)
                 report = self.run_compiler()
@@ -116,6 +116,8 @@ class CompilerTests(unittest.TestCase):
         for first, second in [
             (("chapter1.xhtml", image), chapter),
             (("titlepage.xhtml", empty), chapter),
+            (("Title.xhtml", empty), chapter),
+            (chapter, ("Title.xhtml", image)),
             (("titlepage.xhtml", '<html><body><img hidden="hidden" src="cover.gif"/></body></html>'), chapter),
             (("titlepage.xhtml", '<html><body><div hidden=""><img src="cover.gif"/></div></body></html>'), chapter),
             (("titlepage.xhtml", '<html><body><svg xmlns="http://www.w3.org/2000/svg"><image href="cover.jpg"/><text>Visible words</text></svg></body></html>'), chapter),
@@ -130,6 +132,50 @@ class CompilerTests(unittest.TestCase):
                 self.assertEqual(entry["files"], ["file-html"])
                 self.assertTrue(entry["fallback_errors"])
                 self.assertEqual(entry["image_only_covers"], [])
+
+    def test_consecutive_cover_and_title_pages_are_reported(self):
+        image = '<html><body><img src="cover.jpg"/></body></html>'
+        self.cover_fixture(("Book-cover.xhtml", image), ("Title.xhtml", image),
+                           ("chapter.xhtml", "<html><body><p>Actual chapter.</p></body></html>"))
+        entry = self.run_compiler()["editions"][0]
+        self.assertEqual(entry["passages"], 1)
+        self.assertEqual([cover["member"] for cover in entry["image_only_covers"]],
+                         ["OPS/Book-cover.xhtml", "OPS/Title.xhtml"])
+
+    def test_skipped_html_diagnostics_do_not_include_prose(self):
+        self.add_file("html", b"<html><head><title>Example</title></head><!-- <p>Commented out</p><body><img> --><p>Private example text.</p></html>")
+        self.assertEqual(self.run_compiler()["editions"], [])
+        diagnostic = inspect_skipped_html(self.root)[0]
+        self.assertEqual(diagnostic["paragraph_tags"], 1)
+        self.assertEqual(diagnostic["body_tags"], 0)
+        self.assertEqual(diagnostic["image_tags"], 0)
+        self.assertEqual(diagnostic["selected_blocks"], 0)
+        self.assertNotIn("Private example text", json.dumps(diagnostic))
+
+    def test_diagnostics_respect_active_files_and_current_access(self):
+        self.add_file("html", b"<html><p>Unreadable example.</p></html>")
+        self.data["files"]["file-retired"] = dict(self.data["files"]["file-html"], id="file-retired")
+        self.data["active_file_ids"] = ["file-html"]
+        self.assertEqual(self.run_compiler()["skipped"][0]["reason"], "no supported complete representation")
+        self.assertEqual([item["file"] for item in inspect_skipped_html(self.root)], ["file-html"])
+        # A previously failed edition may become inactive or lose local permission.
+        self.data["active_file_ids"] = []
+        write_json(self.root / "catalogue/sivananda.json", self.data)
+        with patch("compile_sivananda.verified_original") as read:
+            self.assertEqual(inspect_skipped_html(self.root), [])
+            read.assert_not_called()
+        self.data["active_file_ids"] = ["file-html"]
+        self.data["editions"][EDITION]["rights"]["local_access"] = None
+        write_json(self.root / "catalogue/sivananda.json", self.data)
+        with patch("compile_sivananda.verified_original") as read:
+            self.assertEqual(inspect_skipped_html(self.root), [])
+            read.assert_not_called()
+        self.assertEqual(self.run_compiler()["skipped"][0]["reason"], "local access not documented")
+        self.data["editions"][EDITION]["rights"]["local_access"] = "publisher_offers_free_access"
+        write_json(self.root / "catalogue/sivananda.json", self.data)
+        with patch("compile_sivananda.verified_original") as read:
+            self.assertEqual(inspect_skipped_html(self.root), [])
+            read.assert_not_called()
 
     def test_cover_alone_is_not_a_compiled_book(self):
         self.cover_fixture(("titlepage.xhtml", '<html><body><img src="cover.jpg"/></body></html>'),

@@ -1,6 +1,6 @@
 """Compile verified local publisher files into private Study Desk collections."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -30,6 +30,7 @@ class PassageParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack = []
+        self.start_tags = Counter()
         self.buffers = {"body": [], "content": []}
         self.blocks = {"body": [], "content": []}
         self.has_content = False
@@ -49,6 +50,7 @@ class PassageParser(HTMLParser):
             buffer.clear()
 
     def handle_starttag(self, tag, attrs):
+        self.start_tags[tag] += 1
         if tag == "p":
             self.handle_endtag("p")
         if tag in BLOCKS or tag in IGNORE or tag == "main":
@@ -152,7 +154,7 @@ def is_image_cover(root, member, opf, package_path):
     has_text, has_image = visible_content(body)
     if has_text or not has_image:
         return False
-    if re.fullmatch(r"(?:book[-_ ]?)?cover|title[-_ ]?page", Path(member).stem, re.I):
+    if re.fullmatch(r"(?:book[-_ ]?)?cover|title(?:[-_ ]?page)?", Path(member).stem, re.I):
         return True
     for reference in opf.findall(".//{*}guide/{*}reference"):
         href = reference.get("href")
@@ -330,11 +332,62 @@ def compile_library(root):
         return report
 
 
+def inspect_skipped_html(root):
+    """Report structure, not publisher prose, for unresolved English HTML files."""
+    root = root.resolve()
+    require_private_root(root)
+    with library_lock(checked_path(root, Path(".sivananda.lock"))):
+        data = read_catalogue(checked_path(root, CATALOGUE_PATH))
+        report_path = checked_path(root, Path("reports/sivananda-compile.json"))
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        failed = {entry["edition"] for entry in report["skipped"]
+                  if entry["reason"] == "no supported complete representation"}
+        active = set(data.get("active_file_ids", data["files"]))
+        result = []
+        for file in sorted(data["files"].values(), key=lambda item: item["id"]):
+            if file["id"] not in active or file["edition_id"] not in failed or file["format"] != "html":
+                continue
+            if file.get("status") not in {"downloaded", "duplicate"}:
+                continue
+            edition = data["editions"][file["edition_id"]]
+            if edition["language"].casefold() != "english":
+                continue
+            if edition["rights"].get("local_access") != "publisher_offers_free_access":
+                continue
+            entry = {"title": edition["title"], "file": file["id"]}
+            try:
+                path = verified_original(root, file)
+                markup = decode_html(path.read_bytes())
+                parser = PassageParser()
+                parser.feed(markup)
+                blocks = parser.result()
+                entry.update({
+                    "bytes": path.stat().st_size,
+                    "body_tags": parser.start_tags["body"],
+                    "frameset_tags": parser.start_tags["frameset"],
+                    "iframe_tags": parser.start_tags["iframe"],
+                    "paragraph_tags": parser.start_tags["p"],
+                    "image_tags": parser.start_tags["img"],
+                    "body_blocks": len(parser.blocks["body"]),
+                    "content_blocks": len(parser.blocks["content"]),
+                    "selected_blocks": len(blocks),
+                    "publisher_content_region": parser.has_content,
+                })
+            except (OSError, ValueError, KeyError) as error:
+                entry["error"] = type(error).__name__
+            result.append(entry)
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--inspect-skipped-html", action="store_true", help="print structural diagnostics without source text")
     args = parser.parse_args()
     try:
+        if args.inspect_skipped_html:
+            print(json.dumps(inspect_skipped_html(args.root), ensure_ascii=True, indent=2))
+            return 0
         report = compile_library(args.root)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Compilation failed: {error}\n")
