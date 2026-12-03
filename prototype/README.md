@@ -10,7 +10,7 @@ From the repository root, with Python 3:
 python -m http.server 8000 --bind 127.0.0.1 --directory prototype
 ```
 
-Open http://127.0.0.1:8000. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
+Open http://127.0.0.1:8000. To search the acquired library, choose **Open compiled library folder** and select the sibling crossleaf-data directory once. The browser reads the current compilation report, acquisition catalogue and only the listed, hash-verified reader packs. It checks current local-access eligibility and source references before replacing the current corpus. Retired packs and originals are not opened. Filter passages by edition and navigate adjacent passages within the same edition. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
 
 Run checks with Node 22+:
 
@@ -25,8 +25,8 @@ Vanilla HTML, CSS and JavaScript, with a JSON corpus in memory, are sufficient f
 
 The prototype validates references and literal evidence. It does not prove semantic entailment: review labels are supplied by the corpus author. Unreviewed connections are labelled in the graph and inspector. The bundled demo must pass a public-only rights validation; pending, restricted, local-only and unknown rights fail that gate. local imports are never uploaded. No public export operation exists yet; any future export needs a separate fail-closed gate. The application does not persist user imports or notes.
 
-Shortcut: 10 MiB local import limit and linear in-memory search for the small prototype; upgrade to an indexed local store when the real corpus is measured. Search shows full match counts and renders 50 results per category initially, with a button to reveal more. Latin transliteration accents are folded without stripping Devanagari vowel signs. The map shows at most four incoming and four outgoing edges, with all relationships listed below. No AI, external fonts or third-party scripts.
+Shortcut: 10 MiB per JSON pack and 128 MiB aggregate compiled-library import limit, with cached normalized text and linear in-memory search. Measure the real library on the laptop before introducing an indexed local store. Folder selection uses the browser's directory picker; SHA-256 verification requires a secure context such as localhost. The browser does not rehash original books; the compiler performed that check. The directory import is not a public export or a semantic review. Search shows full match counts and renders 50 results per category initially, with a button to reveal more. Latin transliteration accents are folded without stripping Devanagari vowel signs. The map shows at most four incoming and four outgoing edges, with all relationships listed below. No AI, external fonts or third-party scripts.
 
 ## Roadmap status
 
-Foundation PR #1 is merged. Milestone 1 reader/explorer implementation is in review; acquisition is being developed separately. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.
+Foundation, acquisition and compiler are merged. Cross-edition library import is in review; verify its responsiveness and extraction quality on the actual laptop collection. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.

@@ -23,7 +23,7 @@ Hinduism is the product's centre of gravity, not a demonstration dataset for a g
 
 ## Status
 
-The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. A [Study Desk prototype](prototype/README.md) is available. The English-first local compiler is in review; the actual extracted corpus has not yet been validated.
+The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. A [Study Desk prototype](prototype/README.md) is available. The English-first local compiler ran successfully on 46 acquired English editions (46,665 passages); the optional PDF fallback is merged. Extraction quality still requires validation.
 
 ## Acquire the Sivananda corpus
 
@@ -50,6 +50,8 @@ Files are stored under `originals/sivananda/<format>/`, their provenance and acq
 ## Compile the private reader library
 
 After acquisition, run `py scripts/compile_sivananda.py` (or use `--root` with your acquisition directory). See [compiler instructions and limits](docs/sivananda-compiler.md). Originals stay unchanged. The generated private JSON collections are not for public redistribution.
+
+To search all current compiled editions, start `py -m http.server 8000 --bind 127.0.0.1 --directory prototype`, open http://127.0.0.1:8000 and choose **Open compiled library folder**. Select the sibling `crossleaf-data` directory. The browser validates the current report and pack hashes; originals are not uploaded or opened. See the [Study Desk instructions](prototype/README.md).
 
 
 ## Sources and licence

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { validateCorpus, searchCorpus, conceptContext, evidenceParts } from './core.mjs';
+import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompiledLibrary, adjacentPassages } from './core.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -114,4 +114,80 @@ test('a source-only edition is readable before concept review', () => {
   const corpus = validateCorpus(data);
   assert.equal(corpus.concepts.size, 0);
   assert.equal(searchCorpus(corpus, 'practice').passages.length, 1);
+});
+
+async function libraryFixture() {
+  const files = [];
+  const report = { language: 'English', editions: [] };
+  const catalogue = { schema_version: 1, editions: {}, files: {}, active_file_ids: [] };
+  const add = (path, data) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(data));
+    const file = { webkitRelativePath: 'crossleaf-data/' + path, size: bytes.length,
+      arrayBuffer: async () => bytes.buffer };
+    files.push(file);
+    return file;
+  };
+  for (const letter of ['a', 'b']) {
+    const id = 'edition-' + letter.repeat(24);
+    const fileId = 'file-' + letter;
+    const sha256 = letter.repeat(64);
+    const source = { fileId, sha256, url: 'https://example.org/' + letter, block: 1, member: null };
+    const work = { ...fixture.works[0], id, title: 'Synthetic book ' + letter, language: 'English', rights: 'local' };
+    const pack = { version: 1, works: [work], concepts: [], relationships: [], passages: [
+      { id: letter + '-1', workId: id, locator: 'block 1', text: 'Practice abhyāsa बाल', conceptIds: [], source },
+      { id: letter + '-2', workId: id, locator: 'block 2', text: 'Further passage', conceptIds: [], source: { ...source, block: 2 } }
+    ] };
+    const bytes = new TextEncoder().encode(JSON.stringify(pack));
+    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const path = 'compiled/sivananda/' + id + '-' + digest + '.json';
+    add(path, pack);
+    report.editions.push({ edition: id, title: work.title, path, sha256: digest, passages: 2, files: [fileId] });
+    catalogue.editions[id] = { title: work.title, language: 'English', rights: { local_access: 'publisher_offers_free_access' } };
+    catalogue.files[fileId] = { edition_id: id, sha256, download_url: source.url, status: 'downloaded', format: 'html' };
+    catalogue.active_file_ids.push(fileId);
+  }
+  const refresh = () => {
+    for (const suffix of ['reports/sivananda-compile.json', 'catalogue/sivananda.json']) {
+      const old = files.findIndex(f => f.webkitRelativePath.endsWith('/' + suffix));
+      if (old >= 0) files.splice(old, 1);
+    }
+    add('reports/sivananda-compile.json', report);
+    add('catalogue/sivananda.json', catalogue);
+  };
+  refresh();
+  for (const path of ['originals/private.html', 'compiled/sivananda/retired.json']) {
+    files.push({ webkitRelativePath: 'crossleaf-data/' + path, size: 10, arrayBuffer: async () => { throw new Error('Unreferenced file opened'); } });
+  }
+  return { files, report, catalogue, refresh };
+}
+
+test('current library imports multiple verified packs and searches across editions', async () => {
+  const { files } = await libraryFixture();
+  const corpus = await loadCompiledLibrary(files);
+  assert.equal(corpus.works.size, 2);
+  assert.equal(corpus.passages.size, 4);
+  assert.deepEqual(searchCorpus(corpus, 'ABHYASA बाल').passages.map(p => p.id), ['a-1', 'b-1']);
+  assert.deepEqual(searchCorpus(corpus, 'abhyasa', { workId: 'edition-' + 'b'.repeat(24) }).passages.map(p => p.id), ['b-1']);
+  assert.equal(adjacentPassages(corpus, 'a-1').next.id, 'a-2');
+  assert.equal(adjacentPassages(corpus, 'a-2').next, undefined);
+  assert.equal(adjacentPassages(corpus, 'b-1').previous, undefined);
+  assert.equal((await loadCompiledLibrary(files)).passages.size, 4);
+});
+
+test('library fails closed on stale rights, inactive sources, bad counts, missing or modified packs', async () => {
+  for (const [change, error] of [
+    [f => { f.catalogue.editions[f.report.editions[0].edition].rights.local_access = null; }, /local access/],
+    [f => { f.catalogue.active_file_ids = []; }, /no longer eligible/],
+    [f => { f.catalogue.files['file-a'].sha256 = 'c'.repeat(64); }, /provenance mismatch/],
+    [f => { f.report.editions[0].passages++; }, /count mismatch/],
+    [f => { f.report.editions[0].path = 'originals/private.html'; }, /Unexpected compiled pack path/],
+    [f => { f.report.editions.push(f.report.editions[0]); }, /Duplicate edition/],
+    [f => { f.files.splice(f.files.findIndex(file => file.webkitRelativePath.endsWith(f.report.editions[0].path)), 1); }, /Missing current pack/],
+    [f => { const file = f.files.find(file => file.webkitRelativePath.endsWith(f.report.editions[0].path)); file.arrayBuffer = async () => new TextEncoder().encode('{}').buffer; }, /hash mismatch/]
+  ]) {
+    const f = await libraryFixture();
+    change(f);
+    f.refresh();
+    await assert.rejects(loadCompiledLibrary(f.files), error);
+  }
 });

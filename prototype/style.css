@@ -43,3 +43,10 @@ mark { background: #f0d995; color: #232e28; }
 footer { color: var(--forest); padding-top: 1rem; font-size: .8rem; }
 @media (max-width: 900px) { .desk { grid-template-columns: 1fr 1.4fr; } .desk > .reader { grid-column: 1 / -1; border-left: none; padding-left: 0; } }
 @media (max-width: 570px) { .desk { display: block; } .desk > section { padding: 1rem 0; } .desk > section + section { border-left: none; } .edition { font-size: .63rem; } }
+
+#progress:empty { display: none; }
+select { display: block; width: 100%; margin: .5rem 0 1rem; padding: .6rem; background: #fffcf3; color: var(--ink); border: 1px solid var(--forest); font: inherit; }
+select:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+.result-preview { display: block; font-family: Georgia, "Times New Roman", serif; font-size: .95rem; line-height: 1.45; margin-top: .45rem; color: var(--ink); }
+.passage-navigation { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+button:disabled { opacity: .5; cursor: default; }
