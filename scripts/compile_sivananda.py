@@ -93,9 +93,8 @@ def html_blocks(data):
     return parser.result()
 
 
-def xhtml_blocks(data):
+def xhtml_blocks(root):
     """XML parsing resolves XHTML prefixes while preserving text and tails."""
-    root = ET.fromstring(data)
     parser = PassageParser()
 
     def visit(element):
@@ -128,6 +127,22 @@ def archive_member(base, href):
     return member
 
 
+def is_image_cover(root, member, opf, package_path):
+    """Recognize leading image-only covers, not arbitrary empty chapters."""
+    body = root.find(".//{*}body")
+    if body is None or "".join(body.itertext()).strip():
+        return False
+    if not any(element.tag.rsplit("}", 1)[-1] in {"img", "image"} for element in body.iter()):
+        return False
+    if re.fullmatch(r"(?:book[-_ ]?)?cover|title[-_ ]?page", Path(member).stem, re.I):
+        return True
+    for reference in opf.findall(".//{*}guide/{*}reference"):
+        if reference.get("type") == "cover" and reference.get("href"):
+            if archive_member(posixpath.dirname(package_path), reference["href"]) == member:
+                return True
+    return False
+
+
 def epub_documents(path):
     # Read only spine documents; never extract archive members to disk.
     with ZipFile(path) as archive:
@@ -145,6 +160,7 @@ def epub_documents(path):
         spine = opf.findall(".//{*}spine/{*}itemref")
         if not spine:
             raise ValueError("EPUB spine missing")
+        seen_text = False
         for ref in spine:
             if ref.get("linear") == "no":
                 continue
@@ -152,9 +168,14 @@ def epub_documents(path):
             if item.get("media-type") != "application/xhtml+xml":
                 raise ValueError("Unsupported EPUB spine media type")
             member = archive_member(posixpath.dirname(package_path), item["href"])
-            blocks = xhtml_blocks(archive.read(member))
+            root = ET.fromstring(archive.read(member))
+            blocks = xhtml_blocks(root)
             if not blocks:
+                if not seen_text and is_image_cover(root, member, opf, package_path):
+                    yield member, []
+                    continue
                 raise ValueError(f"No readable blocks in EPUB spine member: {member}")
+            seen_text = True
             yield member, blocks
 
 
@@ -192,6 +213,7 @@ def compile_edition(root, work, edition, files):
         try:
             passages = []
             used = []
+            image_covers = []
             for file in group:
                 if file.get("status") not in {"downloaded", "duplicate"}:
                     raise ValueError("Representation has an incomplete file")
@@ -199,6 +221,8 @@ def compile_edition(root, work, edition, files):
                 docs = epub_documents(path) if file["format"] == "epub" else [("", html_blocks(path.read_bytes()))]
                 count = 0
                 for member, blocks in docs:
+                    if member and not blocks:
+                        image_covers.append({"file": file["id"], "member": member})
                     for number, text in enumerate(blocks, 1):
                         locator = (member + " / " if member else "") + f"block {number}"
                         if file.get("component_title"):
@@ -235,10 +259,10 @@ def compile_edition(root, work, edition, files):
             # write_json uses this exact serialization plus one newline.
             if len((json.dumps(pack, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")) > MAX_READER_BYTES:
                 raise ValueError("Compiled edition exceeds the 10 MiB reader limit")
-            return pack, [file["id"] for file in used], errors
+            return pack, [file["id"] for file in used], errors, image_covers
         except (OSError, ValueError, KeyError, BadZipFile, ET.ParseError) as error:
             errors.append({"files": [file["id"] for file in group], "error": str(error)})
-    return None, [], errors
+    return None, [], errors, []
 
 
 def compile_library(root):
@@ -260,15 +284,16 @@ def compile_library(root):
             if not any(file.get("status") in {"downloaded", "duplicate"} for file in files):
                 continue
             if edition["language"].casefold() != "english":
-                report["skipped"].append({"edition": edition["id"], "reason": "non-English"})
+                report["skipped"].append({"edition": edition["id"], "title": edition["title"], "reason": "non-English"})
                 continue
             if edition["rights"].get("local_access") != "publisher_offers_free_access":
-                report["skipped"].append({"edition": edition["id"], "reason": "local access not documented"})
+                report["skipped"].append({"edition": edition["id"], "title": edition["title"], "reason": "local access not documented"})
                 continue
-            pack, selected, errors = compile_edition(root, data["works"][edition["work_id"]], edition, files)
+            pack, selected, errors, image_covers = compile_edition(root, data["works"][edition["work_id"]], edition, files)
             if pack is None:
-                report["skipped"].append({"edition": edition["id"], "reason": "no supported complete representation",
-                                          "errors": errors})
+                report["skipped"].append({"edition": edition["id"], "title": edition["title"],
+                                          "reason": "no supported complete representation",
+                                          "formats": sorted({file["format"] for file in files}), "errors": errors})
                 continue
             serialized = (json.dumps(pack, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
             digest = hashlib.sha256(serialized).hexdigest()
@@ -281,7 +306,7 @@ def compile_library(root):
             report["editions"].append({"edition": edition["id"], "title": edition["title"],
                                        "path": destination.relative_to(root).as_posix(), "sha256": digest,
                                        "passages": len(pack["passages"]), "files": selected,
-                                       "fallback_errors": errors})
+                                       "fallback_errors": errors, "image_only_covers": image_covers})
         write_json(checked_path(root, Path("reports/sivananda-compile.json")), report)
         return report
 
