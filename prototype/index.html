@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Crossleaf prototype: follow ideas back to their sources.">
+  <title>Crossleaf · Study desk</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header class="masthead"><div><p class="eyebrow">Crossleaf / study desk</p><h1>Follow the thread.</h1><p>Explore Hindu concepts through their source passages.</p></div><div class="edition">DEVELOPMENT<br>PROTOTYPE</div></header>
+  <main>
+    <section class="notice" aria-label="Corpus status">
+      <p id="status" role="status">Loading synthetic demonstration corpus…</p>
+      <label class="import">Open local corpus (JSON) <input id="import" type="file" accept=".json,application/json"></label>
+      <p id="error" role="alert"></p>
+    </section>
+    <div class="desk">
+      <section class="index" aria-labelledby="index-title">
+        <p class="eyebrow">01 / Index</p><h2 id="index-title">Find a concept</h2>
+        <label for="query">Search concepts and passages</label><input id="query" type="search" placeholder="e.g. vairagya" autocomplete="off">
+        <div id="results"></div>
+      </section>
+      <section class="explore" aria-labelledby="explore-title"><p class="eyebrow">02 / Connections</p><h2 id="explore-title" tabindex="-1">Concept explorer</h2><div id="graph"></div></section>
+      <section class="reader" aria-labelledby="reader-title"><p class="eyebrow">03 / Source</p><h2 id="reader-title" tabindex="-1">Reader</h2><div id="passage"><p>Select a passage or inspect a relationship.</p></div></section>
+    </div>
+  </main>
+  <footer>Crossleaf · Source before synthesis. No AI or network service required after loading the application.</footer>
+</body>
+</html>

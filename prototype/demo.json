@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "works": [
+    {
+      "id": "demo",
+      "title": "Notes for a sample study",
+      "author": "Crossleaf contributors (synthetic fixture)",
+      "edition": "Prototype edition 1",
+      "language": "en",
+      "rights": "public",
+      "rightsNotice": "Original software test fixture, distributed under Apache-2.0; not a scripture or a quotation from Sivananda.",
+      "source": "Original Crossleaf test fixture",
+      "sourceType": "Synthetic study notes"
+    }
+  ],
+  "concepts": [
+    {
+      "id": "vairagya",
+      "label": "Vairāgya",
+      "aliases": [
+        "vairagya",
+        "dispassion"
+      ]
+    },
+    {
+      "id": "abhyasa",
+      "label": "Abhyāsa",
+      "aliases": [
+        "abhyasa",
+        "practice"
+      ]
+    },
+    {
+      "id": "karma",
+      "label": "Karma yoga",
+      "aliases": [
+        "action",
+        "service"
+      ]
+    },
+    {
+      "id": "viveka",
+      "label": "Viveka",
+      "aliases": [
+        "discernment"
+      ]
+    }
+  ],
+  "passages": [
+    {
+      "id": "p1",
+      "workId": "demo",
+      "locator": "Sample note 1",
+      "text": "In this invented example, repeated practice (abhyāsa) complements dispassion (vairāgya). The relationship is deliberately explicit for testing the source inspector.",
+      "conceptIds": [
+        "abhyasa",
+        "vairagya"
+      ]
+    },
+    {
+      "id": "p2",
+      "workId": "demo",
+      "locator": "Sample note 2",
+      "text": "This sample describes discernment (viveka) as a way of examining attachments before action. It is not a quotation from a teacher.",
+      "conceptIds": [
+        "viveka",
+        "karma",
+        "vairagya"
+      ]
+    },
+    {
+      "id": "p3",
+      "workId": "demo",
+      "locator": "Sample note 3",
+      "text": "The terms karma yoga and abhyāsa both occur in this invented note. No relationship between them is asserted.",
+      "conceptIds": [
+        "karma",
+        "abhyasa"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "e1",
+      "from": "abhyasa",
+      "to": "vairagya",
+      "label": "complements",
+      "status": "reviewed",
+      "evidence": {
+        "passageId": "p1",
+        "quote": "repeated practice (abhyāsa) complements dispassion (vairāgya)",
+        "start": 26,
+        "end": 87
+      },
+      "reviewNote": "The original synthetic note explicitly states the relationship."
+    },
+    {
+      "id": "e2",
+      "from": "karma",
+      "to": "abhyasa",
+      "label": "may require",
+      "status": "unreviewed",
+      "evidence": {
+        "passageId": "p3",
+        "quote": "The terms karma yoga and abhyāsa both occur in this invented note.",
+        "start": 0,
+        "end": 66
+      },
+      "reviewNote": "The note mentions both concepts but asserts no relationship."
+    }
+  ]
+}
