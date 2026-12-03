@@ -5,13 +5,13 @@ Status: proposed, not implemented. Build in small, independently reviewable incr
 | Milestone | Status | Exit gate |
 |---|---|---|
 | 0. Foundations | In review | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
-| 1. First vertical slice (development prototype) | Next | A small rights-cleared or original synthetic corpus imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
-| 2. Sivananda catalogue and pilot (first public reader release) | Planned | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection with documented public redistribution rights, reviewed links and source navigation |
+| 1. First vertical slice (development prototype) | Next | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
+| 2. Sivananda catalogue and pilot (first public reader release) | Planned | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection available through authorised free downloads or cleared bundled editions, reviewed links and source navigation |
 | 3. Study and inquiry | Planned | Cross-book comparison, Sanskrit aliases, guided reading; optional AI answers cite source spans and abstain when evidence is insufficient |
 | 4. Wider Hindu collections | Planned | Add authorised Gita and Upanishadic material; preserve edition, tradition, language and interpretation boundaries |
 | 5. Laboratory | Later | Controlled comparisons of grounded vs ungrounded answers with matched prompts, ordinary retrieval controls, citation checks and human-reviewed evaluation |
 
-Milestone 1 is for development and demonstration with permitted fixtures, not a public reader release. Milestone 2 ships only when its authorised Sivananda corpus and the first-release features in the README are ready. Pending permissions delay that release, not development.
+Milestone 1 is for development and demonstration, not a public reader release. Milestone 2 ships when its representative collection and the first-release features in the README are ready. Where redistribution is not documented, provide official download links and permitted local import instead of hosting the books or derived restricted content. Pending redistribution permission does not block the software or catalogue release.
 
 ## Next engineering increment
 
@@ -22,7 +22,7 @@ Acceptance checks:
 - A relationship whose cited passage opens correctly but does not support the claimed connection is excluded from the map or clearly labelled as an unreviewed inference, never an established teaching. Test this with a passage that mentions two concepts without asserting the proposed relationship.
 - Duplicate imports do not create duplicate records; malformed input fails clearly without corrupting existing data.
 - Reader and search work without an AI key; navigation is keyboard-accessible.
-- Public exports include only material with documented permission for public redistribution (including documented public-domain status or applicable open licences); unknown, pending and restricted rights are excluded, including affected derived material. Test that an edition with pending rights cannot appear in a public export.
+- Catalogue and collect editions freely offered by authorised sources for permitted local use; preserve source URL, edition and rights notices. Test that an edition with pending redistribution rights remains discoverable by its official link but its text and affected derived material cannot appear in a public export. Bundle only material with documented public redistribution rights, including applicable open licences or public-domain status.
 - Tests exercise the end-to-end workflow and at least one broken-evidence case.
 
 ## Explicitly deferred

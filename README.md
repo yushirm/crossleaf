@@ -2,13 +2,13 @@
 
 **Explore the living connections within Hindu thought.**
 
-Crossleaf is an open-source, local-first knowledge explorer for Hindu scriptures, philosophical traditions and teachers. Its first major collection is the works of Swami Sivananda, subject to source availability and permission.
+Crossleaf is an open-source, local-first knowledge explorer for Hindu scriptures, philosophical traditions and teachers. Its first major collection is the works of Swami Sivananda, starting with editions freely offered by the Divine Life Society and other authorised sources.
 
 The goal is not to replace reading, a teacher or a tradition with a chatbot. It is to help readers find original passages, follow relationships between teachings, compare interpretations in context and investigate questions with evidence.
 
 ## First public release
 
-The first public reader release is milestone 2: the Sivananda pilot, with a representative collection documented as permitted for public redistribution. Milestone 1 is a development prototype; if permissions are pending, the public release waits. The software repository remains open.
+The first public reader release is milestone 2: the Sivananda pilot. Readers can obtain freely available editions from their official sources for local use. The public release need not wait for blanket redistribution permission: it can ship the software and source catalogue, plus material with documented public redistribution rights. Milestone 1 remains a development prototype.
 
 - A searchable library with stable, inspectable source references.
 - A focused two-dimensional map of concepts, passages and relationships.
