@@ -26,6 +26,10 @@ py scripts/compile_sivananda.py --pdf-fallback
 
 PDF extraction retains one normalized passage per physical PDF page and its source hash. It does not reconstruct printed page numbers, verse boundaries, columns or reading order. Empty pages and pages containing only a numeric page label or page counter (such as Page 2 of 2 or 2 / 2) reject that representation rather than silently omitting possible scanned content. This conservative check also rejects a genuinely numeric-only page; it is not a general scan detector. Unsupported PDF stream filters are reported as representation failures, and compilation continues with other candidates or editions. Inspect the actual books before relying on the output. The default command remains dependency-free; EPUB and HTML retain priority. No external service or OCR is used.
 
+## Study content classification
+
+The compiler retains every extracted block and its existing identifier and locator. It labels a narrow leading sequence of identifiable publication blocks and explicit contents headings with subsequent link-only entries. The report records counts per edition as `structural_blocks`. Search excludes those labels by default; the full-source toggle and adjacent-passage navigation still expose them. No length-based discard, rewriting, or semantic attribution is performed. PDF text remains page-level and unclassified. Unlabelled blocks are not certified teachings: unlinked contents, other boilerplate and malformed extraction may still require review. Recompile with the same PDF fallback option to regenerate the labelled packs.
+
 ## Limits and quality gates
 
 - English only; other downloaded languages remain untouched. PDF text-layer extraction is optional; MOBI, ZIP and scanned frameset OCR are deferred. HTML sets with multiple files require unique explicit component order; incomplete representations are not compiled. Alternative files are preserved but not concatenated.

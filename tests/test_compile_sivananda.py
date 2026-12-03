@@ -58,6 +58,35 @@ class CompilerTests(unittest.TestCase):
         self.run_compiler()
         self.assertEqual(pack_path.read_bytes(), first)
 
+    def test_publication_and_contents_are_labelled_without_losing_source_blocks(self):
+        markup = """<html><body><p>Example</p><p>By</p><p>Synthetic author</p>
+        <p>A DIVINE LIFE SOCIETY PUBLICATION</p><p>World Wide Web (WWW) Edition : 1999</p>
+        <p>WWW site: https://www.dlshq.org/</p><p>This WWW reprint is for free distribution</p>
+        <p>© The Divine Life Trust Society</p><p>Published By THE DIVINE LIFE SOCIETY P.O. Example</p>
+        <h2>CONTENTS</h2><p><a href="#chapter">Study</a></p><p><a href="next.xhtml#one">Practice</a></p>
+        <h2 id="chapter">Study</h2><p>ॐ</p><p>By</p><p>Abhyāsa.</p>
+        <p>See <a href="#note">note</a> for context.</p></body></html>""".encode()
+        self.add_file("html", markup)
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p["text"] for p in pack["passages"]], html_blocks(markup))
+        self.assertEqual([p.get("role") for p in pack["passages"]],
+                         ["publication"] * 9 + ["contents"] * 3 + [None] * 5)
+        self.assertEqual(entry["structural_blocks"], {"publication": 9, "contents": 3})
+        for number, passage in enumerate(pack["passages"], 1):
+            source = passage["source"]
+            identity = json.dumps([EDITION, source["fileId"], source["sha256"], "", number, passage["text"]])
+            self.assertEqual(passage["id"], "passage-" + hashlib.sha256(identity.encode()).hexdigest())
+
+    def test_epub_contents_links_do_not_hide_subsequent_chapter(self):
+        self.cover_fixture(("intro.xhtml", '<html><body><p>Example</p><p>By</p></body></html>'),
+                           ("contents.xhtml", '<html><body><h1>Contents</h1><p><a href="chapter.xhtml#start">Yoga</a></p></body></html>'),
+                           ("chapter.xhtml", '<html><body><h1 id="start">Yoga</h1><p>Om.</p></body></html>'))
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]],
+                         ["publication", "publication", "contents", "contents", None, None])
+
     def test_non_english_and_corrupt_original_are_not_compiled(self):
         path = self.add_file("html", HTML)
         self.data["editions"][EDITION]["language"] = "Spanish"

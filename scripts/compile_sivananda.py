@@ -33,21 +33,26 @@ class PassageParser(HTMLParser):
         self.start_tags = Counter()
         self.buffers = {"body": [], "content": []}
         self.blocks = {"body": [], "content": []}
+        self.link_only = {"body": [], "content": []}
+        self.text_inside_link = {"body": False, "content": False}
+        self.text_outside_link = {"body": False, "content": False}
         self.has_content = False
 
     def scope(self):
-        if any(tag in IGNORE or hidden for tag, _, hidden in self.stack):
+        if any(tag in IGNORE or hidden for tag, _, hidden, _ in self.stack):
             return None
-        if not any(tag == "body" for tag, _, _ in self.stack):
+        if not any(tag == "body" for tag, _, _, _ in self.stack):
             return None
-        return "content" if any(content for _, content, _ in self.stack) else "body"
+        return "content" if any(content for _, content, _, _ in self.stack) else "body"
 
     def flush(self):
         for scope, buffer in self.buffers.items():
             text = " ".join("".join(buffer).split())
             if text:
                 self.blocks[scope].append(text)
+                self.link_only[scope].append(self.text_inside_link[scope] and not self.text_outside_link[scope])
             buffer.clear()
+            self.text_inside_link[scope] = self.text_outside_link[scope] = False
 
     def handle_starttag(self, tag, attrs):
         self.start_tags[tag] += 1
@@ -62,7 +67,10 @@ class PassageParser(HTMLParser):
         attrs = dict(attrs)
         content = tag == "main" or "post-content" in (attrs.get("class") or "").split()
         hidden = "hidden" in attrs
-        self.stack.append((tag, content, hidden))
+        href = attrs.get("href") or ""
+        # Only same-book fragment links are evidence of a contents entry.
+        internal_link = tag == "a" and "#" in href and not re.match(r"(?:[a-z][a-z0-9+.-]*:|//)", href, re.I)
+        self.stack.append((tag, content, hidden, internal_link))
         if content and self.scope():
             self.has_content = True
 
@@ -82,20 +90,28 @@ class PassageParser(HTMLParser):
     def handle_data(self, data):
         if scope := self.scope():
             self.buffers[scope].append(data)
+            if data.strip():
+                if any(link for _, _, _, link in self.stack):
+                    self.text_inside_link[scope] = True
+                else:
+                    self.text_outside_link[scope] = True
 
-    def result(self):
+    def result(self, *, with_structure=False):
         self.close()
         self.flush()
-        return self.blocks["content" if self.has_content else "body"]
+        scope = "content" if self.has_content else "body"
+        if with_structure:
+            return list(zip(self.blocks[scope], self.link_only[scope]))
+        return self.blocks[scope]
 
 
-def html_blocks(data):
+def html_blocks(data, *, with_structure=False):
     parser = PassageParser()
     parser.feed(decode_html(data))
-    return parser.result()
+    return parser.result(with_structure=with_structure)
 
 
-def xhtml_blocks(root):
+def xhtml_blocks(root, *, with_structure=False):
     """XML parsing resolves XHTML prefixes while preserving text and tails."""
     parser = PassageParser()
 
@@ -116,7 +132,7 @@ def xhtml_blocks(root):
         parser.handle_endtag(tag)
 
     visit(root)
-    return parser.result()
+    return parser.result(with_structure=with_structure)
 
 
 def archive_member(base, href):
@@ -164,7 +180,7 @@ def is_image_cover(root, member, opf, package_path):
     return False
 
 
-def epub_documents(path):
+def epub_documents(path, *, with_structure=False):
     # Read only spine documents; never extract archive members to disk.
     with ZipFile(path) as archive:
         if sum(info.file_size for info in archive.infolist()) > MAX_BYTES:
@@ -190,7 +206,7 @@ def epub_documents(path):
                 raise ValueError("Unsupported EPUB spine media type")
             member = archive_member(posixpath.dirname(package_path), item["href"])
             root = ET.fromstring(archive.read(member))
-            blocks = xhtml_blocks(root)
+            blocks = xhtml_blocks(root, with_structure=with_structure)
             if not blocks:
                 if not seen_text and is_image_cover(root, member, opf, package_path):
                     yield member, []
@@ -235,6 +251,40 @@ def pdf_documents(path):
         raise ValueError("PDF text extraction failed: " + type(error).__name__) from error
 
 
+def publication_block(text, work, edition):
+    """Recognize narrow publisher front-matter patterns, not arbitrary short text."""
+    folded = text.casefold()
+    author = work["author"].casefold()
+    if folded in {"by", edition["title"].casefold(), author, "sri " + author,
+                  "a divine life society publication", "this www reprint is for free distribution",
+                  "© the divine life trust society", "© the divine life society"}:
+        return True
+    return bool(re.fullmatch(r"isbn\s+[0-9xX -]+", text, re.I)
+                or re.fullmatch(r"www site:\s*https?://(?:www\.)?dlshq\.org\S*", text, re.I)
+                or re.fullmatch(r"world wide web \(www\) edition\s*:\s*\d{4}", text, re.I)
+                or re.fullmatch(r"[a-z]+ edition:\s*\d{4}\s*\([\d,]+ copies\)(?: world wide web \(www\) edition\s*:\s*\d{4})?", text, re.I)
+                or (folded.startswith("printed under the auspices of ") and "the divine life society" in folded
+                    and re.search(r"\d{4}\s*\(copies [\d,]+\)$", folded))
+                or (folded.startswith("published by the divine life society") and
+                    ("p.o." in folded or folded == "published by the divine life society")))
+
+
+def classify_markup_blocks(blocks, work, edition, *, leading):
+    """Retain all source blocks; label only identifiable publication matter and contents."""
+    in_contents = False
+    for text, link_only in blocks:
+        if leading and text.casefold() in {"contents", "table of contents"}:
+            in_contents = True
+            yield text, "contents"
+        elif in_contents and link_only:
+            yield text, "contents"
+        elif leading and not in_contents and publication_block(text, work, edition):
+            yield text, "publication"
+        else:
+            leading = in_contents = False
+            yield text, None
+
+
 def compile_edition(root, work, edition, files, *, pdf_fallback=False):
     """Use one representation per edition; never merge alternate formats."""
     if not re.fullmatch(r"edition-[0-9a-f]{24}", edition["id"]):
@@ -264,16 +314,19 @@ def compile_edition(root, work, edition, files, *, pdf_fallback=False):
                     raise ValueError("Representation has an incomplete file")
                 path = verified_original(root, file)
                 if file["format"] == "epub":
-                    docs = epub_documents(path)
+                    docs = epub_documents(path, with_structure=True)
                 elif file["format"] == "pdf":
                     docs = pdf_documents(path)
                 else:
-                    docs = [("", html_blocks(path.read_bytes()))]
+                    docs = [("", html_blocks(path.read_bytes(), with_structure=True))]
                 count = 0
                 for member, blocks in docs:
                     if member and not blocks:
                         image_covers.append({"file": file["id"], "member": member})
-                    for number, text in enumerate(blocks, 1):
+                    classified = ((text, None) for text in blocks) if file["format"] == "pdf" else classify_markup_blocks(
+                        blocks, work, edition, leading=all(p.get("role") == "publication" for p in passages)
+                    )
+                    for number, (text, role) in enumerate(classified, 1):
                         pdf_page = member if file["format"] == "pdf" else None
                         locator = f"PDF page {pdf_page}" if pdf_page else (
                             (member + " / " if member else "") + f"block {number}"
@@ -285,6 +338,7 @@ def compile_edition(root, work, edition, files, *, pdf_fallback=False):
                             "id": "passage-" + hashlib.sha256(identity.encode()).hexdigest(),
                             "workId": edition["id"], "locator": locator, "text": text,
                             "conceptIds": [],
+                            **({"role": role} if role else {}),
                             "source": {"url": file.get("resolved_url") or file["download_url"],
                                        "fileId": file["id"], "sha256": file["sha256"],
                                        "member": member if file["format"] == "epub" else None,
@@ -363,7 +417,8 @@ def compile_library(root, *, pdf_fallback=False):
             report["editions"].append({"edition": edition["id"], "title": edition["title"],
                                        "path": destination.relative_to(root).as_posix(), "sha256": digest,
                                        "passages": len(pack["passages"]), "files": selected,
-                                       "fallback_errors": errors, "image_only_covers": image_covers})
+                                       "fallback_errors": errors, "image_only_covers": image_covers,
+                                       "structural_blocks": dict(Counter(p["role"] for p in pack["passages"] if "role" in p))})
         write_json(checked_path(root, Path("reports/sivananda-compile.json")), report)
         return report
 
