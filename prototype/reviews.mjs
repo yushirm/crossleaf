@@ -77,11 +77,12 @@ export async function makeReview(corpus, { conceptId, passageId, start, end, not
     note: note.trim(), checkedOriginal: true, fingerprint };
   if (!relationship) return record;
   // Retain version-1 association fingerprints exactly. Relationships bind both
-  // concept entries and the explicit directional label to the source.
+  // concept entries, the exact selected evidence and the stated rationale to the source.
   const targetFingerprint = await sourceFingerprint(corpus, passage, targetConceptId);
   const label = relationshipLabel.trim();
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(
-    JSON.stringify(['relationship-v2', fingerprint, targetFingerprint, label])));
+    JSON.stringify(['relationship-v2', fingerprint, targetFingerprint, label,
+      record.start, record.end, record.quote, record.note, record.checkedOriginal])));
   return { ...record, targetConceptId, relationshipLabel: label,
     fingerprint: [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('') };
 }
@@ -118,8 +119,8 @@ export async function readReviewNotebook(corpus, input) {
   return validated;
 }
 
- // A map contains only explicitly saved relationship records, never co-occurrence
- // or a pair of individually reviewed associations.
+// A map contains only explicitly saved relationship records, never co-occurrence
+// or a pair of individually reviewed associations.
 export function reviewedConnections(corpus, reviews, conceptId, { workId = '' } = {}) {
   const incoming = [], outgoing = [];
   for (const review of reviews.values()) {

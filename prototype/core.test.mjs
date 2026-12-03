@@ -536,7 +536,9 @@ test('explicit directional relationships coexist with associations and round-tri
     { ...notebook, reviews: [relationship, relationship] },
     { ...notebook, reviews: [{ ...relationship, relationshipLabel: 'Different label' }] },
     { ...notebook, reviews: [{ ...relationship, targetConceptId: 'vocabulary-moksha' }] },
-    { ...notebook, reviews: [{ ...relationship, quote: 'invented evidence' }] }
+    { ...notebook, reviews: [{ ...relationship, quote: 'invented evidence' }] },
+    { ...notebook, reviews: [{ ...relationship, start: 1, quote: relationship.quote.slice(1) }] },
+    { ...notebook, reviews: [{ ...relationship, note: 'Changed rationale' }] }
   ]) await assert.rejects(readReviewNotebook(corpus, invalid));
   const changed = withStudyVocabulary(vocabularyFixture());
   changed.concepts.get('vocabulary-vairagya').gloss = 'Changed meaning';
@@ -549,4 +551,25 @@ test('explicit directional relationships coexist with associations and round-tri
     { relationshipLabel: 'No target' },
     { targetConceptId: 'vocabulary-vairagya', relationshipLabel: 'Test', checkedOriginal: false }
   ]) await assert.rejects(makeReview(corpus, { ...draft, ...extra }));
+});
+
+
+test('association-only notebook retains the pre-relationship fingerprint and schema', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const concept = corpus.concepts.get('vocabulary-moksha');
+  const passage = corpus.passages.get('accent');
+  const work = corpus.works.get(passage.workId);
+  // Independent reproduction of the v1 format from the previous reader.
+  const legacyBinding = [concept.id, concept.label, concept.gloss, concept.aliases,
+    passage.id, passage.workId, passage.locator, passage.text,
+    null, null, null, null, [],
+    work.title, work.author, work.edition, work.language, work.source, work.sourceType,
+    work.rights, work.rightsNotice, null, null, null, null, null, null];
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(legacyBinding)));
+  const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  const legacy = { conceptId: concept.id, passageId: passage.id, start: 0, end: 8,
+    quote: passage.text.slice(0, 8), note: 'Synthetic legacy rationale.', checkedOriginal: true, fingerprint };
+  const notebook = { kind: 'crossleaf-private-concept-reviews', version: 1, reviews: [legacy] };
+  const restored = await readReviewNotebook(corpus, notebook);
+  assert.deepEqual(reviewNotebook(restored), notebook);
 });
