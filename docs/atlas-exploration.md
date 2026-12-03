@@ -12,7 +12,7 @@ In a focused vocabulary concept, expand Compare editions to see the whole open l
 - Local associations: saved single-concept assessments.
 - Local relationships: explicit saved directional relationship records involving the concept, in either direction.
 
-An edition can appear because it has a saved review even if it contains no literal match. Zero-evidence editions are omitted, not declared philosophically irrelevant. Select a row to filter the existing focused reader/explorer to that edition, or use Explore all editions. Counts do not measure independent corroboration, doctrinal importance or coverage of the entire bibliography. No passages are recompiled, copied into the repo, or transmitted.
+An edition can appear because it has a saved review even if it contains no literal match. Zero-evidence editions are omitted, not declared philosophically irrelevant. Select a row to filter the index and focused explorer to that edition, or use Explore all editions. The comparison stays open and focus returns to the selected control. An already open passage and its review draft remain intact; the reader explicitly labels when that passage belongs to a different edition. Both atlas and focused concept display the active edition scope. Counts do not measure independent corroboration, doctrinal importance or coverage of the entire bibliography. No passages are recompiled, copied into the repo, or transmitted.
 
 ## Limits and next gate
 

@@ -21,7 +21,7 @@ export function atlasOverview(corpus, reviews, { workId = '' } = {}) {
   return { concepts, associations, pairs: [...pairs.values()] };
 }
 
-// One row per edition, in corpus order on ties. Counts are passage/record
+// One row per edition, with deterministic title and ID tie-breaks. Counts are passage/record
 // counts, not independent authorities, frequency of teachings or semantic ranks.
 export function editionEvidence(corpus, reviews, conceptId, { includeStructural = false } = {}) {
   const rows = new Map([...corpus.works.values()].map(work => [work.id, {
@@ -63,4 +63,13 @@ export function atlasGuides(pairs, bounds, width) {
       ' C ' + rail + ' ' + start.y + ', ' + rail + ' ' + end.y + ', ' + end.x + ' ' + end.y);
   }
   return paths;
+}
+
+export function editionScope(corpus, workId, readerWorkId) {
+  const work = corpus.works.get(workId);
+  const readerWork = corpus.works.get(readerWorkId);
+  return {
+    label: work ? work.title + ' · ' + work.edition + ' · ' + work.id.slice(-8) : 'All editions',
+    readerOutsideFilter: Boolean(work && readerWork && work.id !== readerWork.id)
+  };
 }

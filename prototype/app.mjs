@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { atlasOverview, editionEvidence, atlasGuides } from './atlas.mjs';
+import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -19,6 +19,7 @@ const button = (label, action, className) => {
 };
 let corpus;
 let selection;
+let readerWorkId;
 let atlasOpen = false;
 let atlasObserver;
 let importController;
@@ -47,9 +48,18 @@ function beginImport() {
   return importController.signal;
 }
 
+function updateReaderScope() {
+  const scope = editionScope(corpus, byId('work-filter').value, readerWorkId);
+  byId('reader-scope').textContent = scope.readerOutsideFilter
+    ? 'The open passage is outside the active edition filter. It remains open to preserve your reading position and review draft.'
+    : '';
+}
+
 function showPassage(passage, evidence, mention, review, discardDraft = false) {
   if (!discardDraft && hasUnsavedDraft() && !window.confirm('Discard the unsaved review draft?')) return;
   hasUnsavedDraft = () => false;
+  readerWorkId = passage.workId;
+  updateReaderScope();
   const work = corpus.works.get(passage.workId);
   const excerpt = make('blockquote');
   if (evidence) excerpt.append(document.createTextNode(evidence.before), make('mark', evidence.quote), document.createTextNode(evidence.after));
@@ -279,16 +289,24 @@ function renderResults() {
 
 function chooseEdition(workId, conceptId) {
   byId('work-filter').value = workId;
+  updateReaderScope();
   renderResults();
-  showConcept(conceptId);
+  showConcept(conceptId, false);
+  // Keep the comparison open and restore focus to the selected row.
+  const section = byId('graph').querySelector('.edition-evidence');
+  if (section) {
+    section.open = true;
+    (section.querySelector('button[aria-current=true]') || section.querySelector('summary')).focus();
+  }
 }
 
 function editionEvidenceSection(id) {
   const section = make('details', undefined, 'connection edition-evidence');
   section.append(make('summary', 'Compare editions'));
   const rows = editionEvidence(corpus, reviews, id, { includeStructural: byId('include-structural').checked });
-  section.append(make('p', 'Across the open library, regardless of the active edition filter. Counts are not measures of doctrinal importance.', 'meta'));
+  section.append(make('p', 'Across the open library, regardless of the active edition filter. Selecting an edition filters the index and explorer; an open reader passage and draft are retained. Counts are not measures of doctrinal importance.', 'meta'));
   const all = button('Explore all editions', () => chooseEdition('', id));
+  if (!byId('work-filter').value) all.setAttribute('aria-current', 'true');
   section.append(all);
   if (!rows.length) {
     section.append(make('p', 'No mentions or local review records in this library.', 'meta'));
@@ -328,6 +346,7 @@ function showAtlas(focus = true) {
     canvas.append(open);
   }
   graph.replaceChildren(make('h3', 'Vocabulary atlas'),
+    make('p', 'Active edition scope: ' + editionScope(corpus, byId('work-filter').value).label, 'meta'),
     make('p', 'Choose any concept to explore its source passages. Positions are an editorial catalogue, not a philosophical hierarchy.', 'meta'),
     make('p', 'Lines show only saved private relationship records in the active edition filter. Direction and evidence are listed below.', 'unreviewed'),
     canvas, make('h3', 'Saved directional connections'));
@@ -375,6 +394,8 @@ function showAtlas(focus = true) {
 }
 
 function showVocabularyConcept(id, focus) {
+  const oldComparison = byId('graph').querySelector('.edition-evidence');
+  const keepComparisonOpen = oldComparison?.dataset.conceptId === id && oldComparison.open;
   const concept = corpus.concepts.get(id);
   const mentions = vocabularyMentions(corpus, id, {
     workId: byId('work-filter').value, includeStructural: byId('include-structural').checked
@@ -409,6 +430,7 @@ function showVocabularyConcept(id, focus) {
   }
   const mentionHeading = make('h3', 'Source mentions');
   graph.replaceChildren(make('h3', concept.label), make('p', concept.gloss),
+    make('p', 'Active edition scope: ' + editionScope(corpus, byId('work-filter').value).label, 'meta'),
     make('p', 'Editorial search gloss · meanings depend on source and tradition.', 'meta'),
     make('p', concept.aliases.join(' · '), 'meta'),
     make('p', 'Unreviewed terminology matches · not a claim about doctrine or a verified relationship.', 'unreviewed'),
@@ -431,7 +453,10 @@ function showVocabularyConcept(id, focus) {
   reviewSection.append(reviewedList);
   graph.insertBefore(reviewSection, mentionHeading);
   graph.insertBefore(privateRelationshipSection(id), reviewSection);
-  graph.insertBefore(editionEvidenceSection(id), mentionHeading);
+  const comparison = editionEvidenceSection(id);
+  comparison.dataset.conceptId = id;
+  comparison.open = Boolean(keepComparisonOpen);
+  graph.insertBefore(comparison, mentionHeading);
   if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
   appendBatch();
   if (focus) byId('explore-title').focus();
@@ -546,6 +571,8 @@ function showCorpus(validated, status) {
     : 'No structural blocks labelled. Older packs require recompilation; unclassified text is not verified teaching.';
   filter.disabled = corpus.works.size < 2;
   byId('query').value = '';
+  readerWorkId = undefined;
+  updateReaderScope();
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
   renderResults();
   if (corpus.studyVocabulary) {
@@ -592,6 +619,8 @@ byId('import-reviews').addEventListener('change', async event => {
     reviewsDirty = false;
     hasUnsavedDraft = () => false;
     updateReviewStatus('Private notebook loaded.');
+    readerWorkId = undefined;
+    updateReaderScope();
     byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
     if (atlasOpen) showAtlas(false);
     else if (selection) showConcept(selection, false);
@@ -604,6 +633,7 @@ byId('open-atlas').addEventListener('click', () => showAtlas());
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 function refreshFilters() {
   if (!corpus) return;
+  updateReaderScope();
   renderResults();
   if (atlasOpen) showAtlas(false);
   else if (corpus.studyVocabulary && selection) showConcept(selection, false);

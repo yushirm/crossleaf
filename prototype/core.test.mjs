@@ -12,7 +12,7 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
 import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT } from './reviews.mjs';
 
-import { atlasOverview, editionEvidence, atlasGuides } from './atlas.mjs';
+import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -650,4 +650,27 @@ test('atlas guides use rendered bounds and deduplicate reciprocal directions wit
     'M 180 40 C 200 40, 200 190, 180 190'
   ]);
   assert.equal(pairs.length, 4);
+});
+
+test('edition scope distinguishes the open reader from the filtered explorer', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.deepEqual(editionScope(corpus, '', 'demo'), { label: 'All editions', readerOutsideFilter: false });
+  assert.equal(editionScope(corpus, 'second', 'demo').readerOutsideFilter, true);
+  assert.match(editionScope(corpus, 'second', 'demo').label, /Karma Yoga title only/);
+  assert.equal(editionScope(corpus, 'second', 'second').readerOutsideFilter, false);
+  assert.equal(editionScope(corpus, 'second', undefined).readerOutsideFilter, false);
+});
+
+test('edition comparison includes review-only editions even with zero literal mentions', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const record = await makeReview(corpus, {
+    conceptId: 'vocabulary-abhyasa', passageId: 'metadata', start: 0, end: 5,
+    note: 'Synthetic review-only example.', checkedOriginal: true
+  });
+  const reviews = new Map([[reviewKey(record.conceptId, record.passageId), record]]);
+  assert.deepEqual(editionEvidence(corpus, reviews, record.conceptId)
+    .map(row => [row.work.id, row.mentions, row.associations, row.relationships]), [['second', 0, 1, 0]]);
+  const overview = atlasOverview(corpus, reviews, { workId: 'demo' });
+  assert.equal(overview.associations.get(record.conceptId), 0);
+  assert.equal(overview.concepts.length, corpus.concepts.size);
 });
