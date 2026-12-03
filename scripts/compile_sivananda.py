@@ -4,7 +4,7 @@ from collections import defaultdict
 import hashlib
 from html.parser import HTMLParser
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import posixpath
 import re
 from urllib.parse import unquote, urlsplit
@@ -173,7 +173,7 @@ def compile_edition(root, work, edition, files):
                         locator = (member + " / " if member else "") + f"block {number}"
                         if file.get("component_title"):
                             locator = file["component_title"] + " / " + locator
-                        identity = json.dumps([edition["id"], file["id"], file["sha256"], member, number])
+                        identity = json.dumps([edition["id"], file["id"], file["sha256"], member, number, text])
                         passages.append({
                             "id": "passage-" + hashlib.sha256(identity.encode()).hexdigest(),
                             "workId": edition["id"], "locator": locator, "text": text,

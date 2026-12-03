@@ -47,10 +47,11 @@ py scripts/acquire_sivananda.py --discover-only --export data/sivananda-catalogu
 
 Files are stored under `originals/sivananda/<format>/`, their provenance and acquisition state under `catalogue/sivananda.json`, and the latest run report under `reports/sivananda-last-run.json`. The [acquisition notes](docs/sivananda-acquisition.md) describe source coverage, rights and edition matching.
 
-## Sources and licence
-
-Inspired by [GitaViśva](https://github.com/HimanshuMohanty-Git24/gitaviswa) and [UpaSārathi](https://github.com/HimanshuMohanty-Git24/upasarathi). Source code is Apache-2.0; texts, translations, commentaries and other materials have separate rights. No restricted texts are included in this repository.
-
 ## Compile the private reader library
 
 After acquisition, run `py scripts/compile_sivananda.py` (or use `--root` with your acquisition directory). See [compiler instructions and limits](docs/sivananda-compiler.md). Originals stay unchanged. The generated private JSON collections are not for public redistribution.
+
+
+## Sources and licence
+
+Inspired by [GitaViśva](https://github.com/HimanshuMohanty-Git24/gitaviswa) and [UpaSārathi](https://github.com/HimanshuMohanty-Git24/upasarathi). Source code is Apache-2.0; texts, translations, commentaries and other materials have separate rights. No restricted texts are included in this repository.

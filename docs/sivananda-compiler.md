@@ -4,8 +4,10 @@ The acquisition catalogue is the input; no new downloads or network calls. Run f
 
 ```powershell
 py -m unittest discover -s tests -v
-py scripts/compile_sivananda.py --root 'C:\Users\Private\Documents\ChatGPT\crossleaf-data'
+py scripts/compile_sivananda.py
 ```
+
+The default root is the sibling crossleaf-data directory, as for acquisition; supply --root for a different location.
 
 The compiler checks each selected original's SHA-256, uses one representation per English edition (EPUB spine first, HTML fallback), and writes private JSON files under `compiled/sivananda/` in the library. The latest `reports/sivananda-compile.json` lists compiled editions, selected source IDs, passage counts, skipped editions and fallback errors. Use the report as the current index; older packs are retained but not listed if no longer compiled. A rerun produces the same bytes from unchanged inputs. No originals are modified.
 
