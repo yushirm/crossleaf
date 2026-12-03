@@ -21,11 +21,30 @@ export function sourceSelection(text, start, end) {
   return { start: originalOffset(start), end: originalOffset(end) };
 }
 
-async function sourceFingerprint(corpus, passage) {
+export function isReviewablePassage(passage) {
+  return Boolean(passage && !passage.role && passage.structure?.kind !== 'contents');
+}
+
+function validBoundary(text, offset) {
+  if (offset === 0 || offset === text.length) return true;
+  // Never store half of a line ending or a supplementary Unicode character.
+  return !(text[offset - 1] === '\r' && text[offset] === '\n') &&
+    !(/[\uD800-\uDBFF]/.test(text[offset - 1]) && /[\uDC00-\uDFFF]/.test(text[offset]));
+}
+
+async function sourceFingerprint(corpus, passage, conceptId) {
   const work = corpus.works.get(passage.workId);
   const source = passage.source;
-  // Include the entire passage and source identity, not just the selected quote.
-  const binding = [passage.id, passage.workId, passage.locator, passage.text,
+  const concept = corpus.concepts.get(conceptId);
+  const structure = passage.structure;
+  const headings = (structure?.headings ?? []).map(id => {
+    const heading = corpus.passages.get(id);
+    return [id, heading.text, heading.locator, heading.structure.headingLevel];
+  });
+  // Bind the review to the concept meaning, full passage, edition and known structural context.
+  const binding = [concept.id, concept.label, concept.gloss, concept.aliases,
+    passage.id, passage.workId, passage.locator, passage.text,
+    structure?.headingLevel, structure?.kind, structure?.element, structure?.lines, headings,
     work.title, work.author, work.edition, work.language, work.source, work.sourceType,
     work.rights, work.rightsNotice, source?.fileId, source?.sha256, source?.url,
     source?.member, source?.page, source?.block];
@@ -36,15 +55,17 @@ async function sourceFingerprint(corpus, passage) {
 export async function makeReview(corpus, { conceptId, passageId, start, end, note, checkedOriginal }) {
   require(corpus.studyVocabulary && corpus.concepts.has(conceptId), 'Choose a study vocabulary entry.');
   const passage = corpus.passages.get(passageId);
-  require(passage && !passage.role, 'Review requires an existing non-structural passage.');
+  require(isReviewablePassage(passage), 'Review requires an existing passage that is not labelled publication matter or contents.');
   require(checkedOriginal === true, 'Confirm that you checked the publisher original.');
   require(typeof note === 'string' && note.trim().length > 0 && note.trim().length <= 1000,
     'Enter a review rationale of 1–1000 characters.');
   require(Number.isInteger(start) && Number.isInteger(end) && start >= 0 &&
     end > start && end <= passage.text.length && end - start <= 2000 &&
     passage.text.slice(start, end).trim(), 'Select a nonempty source span of up to 2000 characters.');
+  require(validBoundary(passage.text, start) && validBoundary(passage.text, end),
+    'Selection splits a Unicode character or line ending. Select the complete text.');
   return { conceptId, passageId, start, end, quote: passage.text.slice(start, end),
-    note: note.trim(), checkedOriginal: true, fingerprint: await sourceFingerprint(corpus, passage) };
+    note: note.trim(), checkedOriginal: true, fingerprint: await sourceFingerprint(corpus, passage, conceptId) };
 }
 
 export function reviewNotebook(reviews) {
@@ -61,7 +82,7 @@ export async function readReviewNotebook(corpus, input) {
     require(row && typeof row === 'object', 'Invalid review record.');
     const review = await makeReview(corpus, row);
     require(review.quote === row.quote && review.fingerprint === row.fingerprint,
-      'Review source has changed or its evidence does not match. Open the matching edition and review again.');
+      'Review source has changed or its evidence or vocabulary no longer matches. Open the matching edition and review again.');
     const key = reviewKey(review.conceptId, review.passageId);
     require(!validated.has(key), 'Duplicate concept and passage review.');
     validated.set(key, review);

@@ -443,3 +443,44 @@ test('textarea selections preserve repeated quotes and original CRLF offsets', (
   assert.deepEqual(sourceSelection(text, 4, 5), { start: 4, end: 6 });
   assert.throws(() => sourceSelection(text, 0, 0));
 });
+
+
+test('review spans cannot split Unicode surrogate pairs or CRLF line endings', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const passage = corpus.passages.get('accent');
+  passage.text = 'A😀\r\nB';
+  const draft = { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    note: 'Synthetic rationale.', checkedOriginal: true };
+  for (const [start, end] of [[0, 2], [2, 3], [0, 4], [4, 6]]) {
+    await assert.rejects(makeReview(corpus, { ...draft, start, end }), /splits/);
+  }
+  const review = await makeReview(corpus, { ...draft, start: 1, end: 5 });
+  assert.equal(review.quote, '😀\r\n');
+  passage.structure = { kind: 'contents' };
+  await assert.rejects(makeReview(corpus, { ...draft, start: 1, end: 5 }), /contents/);
+});
+
+test('restoring a notebook detects changed vocabulary meaning and heading context', async () => {
+  function library() {
+    const source = vocabularyFixture();
+    const passage = source.passages.get('accent');
+    source.passages.set('heading', { id: 'heading', workId: 'second', locator: 'heading',
+      text: 'Synthetic heading', conceptIds: [], structure: { headingLevel: 1 } });
+    passage.structure = { headings: ['heading'], kind: 'verse' };
+    return withStudyVocabulary(source);
+  }
+  const corpus = library();
+  const review = await makeReview(corpus, { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    start: 0, end: 8, note: 'Synthetic rationale.', checkedOriginal: true });
+  const notebook = reviewNotebook(new Map([[reviewKey(review.conceptId, review.passageId), review]]));
+  assert.equal((await readReviewNotebook(library(), notebook)).size, 1);
+  for (const change of [
+    c => { c.concepts.get('vocabulary-moksha').gloss = 'Different meaning'; },
+    c => { c.passages.get('heading').text = 'Different heading'; },
+    c => { c.passages.get('accent').structure.kind = 'editorial'; }
+  ]) {
+    const changed = library();
+    change(changed);
+    await assert.rejects(readReviewNotebook(changed, notebook), /source has changed/);
+  }
+});

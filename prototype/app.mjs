@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { makeReview, sourceSelection, reviewKey, reviewNotebook, readReviewNotebook, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, reviewNotebook, readReviewNotebook, isReviewablePassage, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -70,7 +70,7 @@ function showPassage(passage, evidence, mention, review) {
   forward.disabled = !next;
   navigation.append(back, make('span', position + ' / ' + total, 'meta'), forward);
   content.push(navigation);
-  if (corpus.studyVocabulary && !passage.role) content.push(reviewEditor(passage, review));
+  if (corpus.studyVocabulary && isReviewablePassage(passage)) content.push(reviewEditor(passage, review));
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
 }
