@@ -10,6 +10,14 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompil
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
+test('optional passage structure rejects dangling headings and non-string lines', () => {
+  for (const structure of [{ headings: ['missing'] }, { lines: [42, 'text'] }, { headingLevel: 7 }, null]) {
+    const data = copy();
+    data.passages[0].structure = structure;
+    assert.throws(() => validateCorpus(data), /structure|heading/i);
+  }
+  assert.equal(validateCorpus(copy()).passages.size, fixture.passages.length);
+});
 test('search → concept → relationship → exact source span', () => {
   const corpus = validateCorpus(copy(), { publicOnly: true });
   const found = searchCorpus(corpus, 'vairagya');

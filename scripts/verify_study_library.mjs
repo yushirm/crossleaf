@@ -33,20 +33,7 @@ async function verify(root) {
   assert.throws(() => validateCorpus({ version: 1, works: [...corpus.works.values()],
     passages: [...corpus.passages.values()], concepts: [], relationships: [] }, { publicOnly: true }),
   /Public bundle contains uncleared work/);
-  const earlier = new Set();
-  let structural = 0;
-  for (const p of corpus.passages.values()) {
-    structural += Number(Boolean(p.role));
-    let level = 0;
-    for (const id of p.structure?.headings ?? []) {
-      const heading = corpus.passages.get(id);
-      assert.ok(earlier.has(id) && heading.workId === p.workId && heading.source.fileId === p.source.fileId);
-      assert.ok(heading.structure.headingLevel > level && !heading.role);
-      level = heading.structure.headingLevel;
-    }
-    if (p.structure?.lines) assert.equal(p.structure.lines.filter(Boolean).join(' '), p.text);
-    earlier.add(p.id);
-  }
+  const structural = [...corpus.passages.values()].filter(p => p.role).length;
   const all = searchCorpus(corpus, '', { includeStructural: true }).passages;
   assert.equal(all.length, corpus.passages.size);
   assert.equal(searchCorpus(corpus, '').passages.length, all.length - structural);

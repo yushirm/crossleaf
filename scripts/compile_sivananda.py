@@ -27,6 +27,9 @@ IGNORE = {"head", "script", "style", "nav", "footer", "header", "aside",
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr"}
 MAX_READER_BYTES = 10 * 1024**2
+# Larger than the maximum original or expanded EPUB size (one block requires
+# source bytes). Preserve positive, unique v1 block numbers without renumbering.
+SUPPLEMENTAL_BLOCK_BASE = 1_000_000_000
 HEADINGS = {f"h{level}": level for level in range(1, 7)}
 SEMANTICS = {"toc": "contents", "footnote": "footnote", "endnotes": "footnote",
              "foreword": "editorial", "preface": "editorial", "bibliography": "references",
@@ -57,6 +60,9 @@ class PassageParser(HTMLParser):
             return None
         return "content" if any(item[1] for item in self.stack) else "body"
 
+    def in_supplement(self):
+        return any(tag in IGNORE for tag, *_ in self.stack)
+
     def flush(self):
         for scope, buffer in self.buffers.items():
             text = " ".join("".join(part if part is not None else "\n" for part in buffer).split())
@@ -68,7 +74,9 @@ class PassageParser(HTMLParser):
                 tag = next((item[0] for item in reversed(self.stack) if item[0] in BLOCKS), None)
                 kind = next((item[4] for item in reversed(self.stack) if item[4]), None)
                 structure = {}
-                if tag in HEADINGS:
+                if self.in_supplement():
+                    structure["_supplemental"] = True
+                elif tag in HEADINGS:
                     structure["headingLevel"] = HEADINGS[tag]
                 elif tag in {"li", "td", "th", "pre", "blockquote"}:
                     structure["element"] = tag
@@ -110,7 +118,7 @@ class PassageParser(HTMLParser):
                          [role[4:] for role in roles if role.startswith("doc-")] if value in SEMANTICS), None)
         self.stack.append((tag, content, hidden, fragment, kind))
         if scope := self.scope():
-            if content:
+            if content and not self.in_supplement():
                 self.has_content = True
             for target in {attrs.get("id"), attrs.get("name") if tag == "a" else None} - {None, ""}:
                 self.targets[scope][target].append(len(self.blocks[scope]))
@@ -360,7 +368,6 @@ def compile_edition(root, work, edition, files, *, required_html_orders=(), pdf_
             used = []
             image_covers = []
             for file in group:
-                headings = []
                 if file.get("status") not in {"downloaded", "duplicate"}:
                     raise ValueError("Representation has an incomplete file")
                 path = verified_original(root, file)
@@ -372,15 +379,27 @@ def compile_edition(root, work, edition, files, *, required_html_orders=(), pdf_
                     docs = [("", html_blocks(path.read_bytes(), with_structure=True))]
                 count = 0
                 for member, blocks in docs:
+                    # An independent spine member is not evidence of continuation.
+                    headings = []
+                    legacy_number = supplemental_number = 0
                     if member and not blocks:
                         image_covers.append({"file": file["id"], "member": member})
                     classified = ((text, None, {}) for text in blocks) if file["format"] == "pdf" else classify_markup_blocks(
                         blocks, work, edition, leading=all(p.get("role") == "publication" for p in passages)
                     )
-                    for number, (text, role, structure) in enumerate(classified, 1):
+                    for text, role, structure in classified:
+                        supplemental = structure.pop("_supplemental", False)
+                        if supplemental:
+                            supplemental_number += 1
+                            number = SUPPLEMENTAL_BLOCK_BASE + supplemental_number
+                            block_label = f"supplemental block {supplemental_number}"
+                        else:
+                            legacy_number += 1
+                            number = legacy_number
+                            block_label = f"block {number}"
                         pdf_page = member if file["format"] == "pdf" else None
                         locator = f"PDF page {pdf_page}" if pdf_page else (
-                            (member + " / " if member else "") + f"block {number}"
+                            (member + " / " if member else "") + block_label
                         )
                         if file.get("component_title"):
                             locator = file["component_title"] + " / " + locator
@@ -554,6 +573,25 @@ def quality_report(root, entries):
                                 "reading order and coverage", "PDF page segmentation", "scanned editions"]}
 
 
+def retirement_reason(edition, files):
+    if not edition:
+        return "edition no longer catalogued"
+    if edition["language"].casefold() != "english":
+        return "non-English"
+    if edition["rights"].get("local_access") != "publisher_offers_free_access":
+        return "local access not documented"
+    if not files:
+        return "no active source files"
+    return None
+
+
+def prior_packs_intact(root, entries):
+    try:
+        return all(file_digest(checked_path(root, Path(entry["path"]))) == entry["sha256"] for entry in entries)
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def compile_library(root, *, pdf_fallback=False, sample_ids=None):
     start = perf_counter()
     root = root.resolve()
@@ -565,7 +603,19 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
         if sample_ids is not None and (not sample_ids or set(sample_ids) - data["editions"].keys()):
             raise ValueError("Sample edition IDs must be present in the acquisition catalogue")
         by_edition, html_orders = edition_sources(data)
-        report = {"language": "English", "editions": [], "skipped": []}
+        current = checked_path(root, Path("reports/sivananda-compile.json"))
+        previous = read_json(current) if sample_ids is None and current.is_file() else {}
+        previous_entries = previous.get("editions", [])
+        previous_ids = {entry["edition"] for entry in previous_entries}
+        previous_retired = {entry["edition"] for entry in previous.get("retired", [])}
+        previously_published = previous_ids | previous_retired | {
+            item["edition"] for item in previous.get("unavailable", []) if item.get("previously_published")}
+        retired = []
+        for eid in sorted(previously_published):
+            if reason := retirement_reason(data["editions"].get(eid), by_edition[eid]):
+                retired.append({"edition": eid, "reason": reason})
+        report = {"language": "English", "editions": [], "skipped": [], "unavailable": [], "retired": retired,
+                  "catalogue_sha256": content_digest(data)}
         code = Path(__file__).parent
         try:
             pdf_version = version("pypdf") if pdf_fallback else None
@@ -574,20 +624,16 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
         fingerprint = [sys.version, pdf_fallback, pdf_version, *(
             file_digest(code / name) for name in ("compile_sivananda.py", "acquire_sivananda.py", "sivananda_sources.py"))]
         cache_hits = 0
-        failed = set()
         for edition in sorted(data["editions"].values(), key=lambda item: item["id"]):
             eid = edition["id"]
             if sample_ids is not None and eid not in sample_ids:
                 continue
             files = sorted(by_edition[eid], key=lambda item: item["id"])
-            if not any(file.get("status") in {"downloaded", "duplicate"} for file in files):
+            if not files and sample_ids is None:
                 continue
             details = {"edition": eid, "title": edition["title"]}
-            if edition["language"].casefold() != "english":
-                report["skipped"].append({**details, "reason": "non-English"})
-                continue
-            if edition["rights"].get("local_access") != "publisher_offers_free_access":
-                report["skipped"].append({**details, "reason": "local access not documented"})
+            if reason := retirement_reason(edition, files):
+                report["skipped"].append({**details, "reason": reason})
                 continue
             try:
                 entry, errors, hit = publish_edition(root, data["works"][edition["work_id"]], edition,
@@ -596,21 +642,37 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
             except (OSError, ValueError, KeyError, RecursionError, TypeError) as error:
                 entry, errors, hit = None, [{"error": type(error).__name__}], False
             if entry is None:
-                failed.add(eid)
-                report["skipped"].append({**details, "reason": "no supported complete representation",
-                                          "formats": sorted({file["format"] for file in files}), "errors": errors})
+                reason = ("no supported complete representation" if any(
+                    file.get("status") in {"downloaded", "duplicate"} for file in files)
+                    else "active sources unavailable")
+                unavailable = {**details, "reason": reason, "previously_published": eid in previously_published,
+                               "formats": sorted({file["format"] for file in files}), "errors": errors}
+                report["skipped"].append(unavailable)
+                report["unavailable"].append(unavailable)
                 continue
             cache_hits += hit
             report["editions"].append(entry)
         quality = quality_report(root, report["editions"])
         quality.update(cache_hits=cache_hits, seconds=round(perf_counter() - start, 3), pypdf=pdf_version)
         report["quality"] = quality
-        current = checked_path(root, Path("reports/sivananda-compile.json"))
+        regressions = {item["edition"] for item in report["unavailable"] if item["previously_published"]}
+        report["coverage_regressed"] = bool(regressions)
         report_path = current
         if sample_ids is not None:
             report_path = checked_path(root, Path("reports/sivananda-sample.json"))
-        elif current.is_file() and failed.intersection(e["edition"] for e in read_json(current)["editions"]):
+        elif (previous_ids & regressions and report["catalogue_sha256"] == previous.get("catalogue_sha256")
+              and prior_packs_intact(root, previous_entries)):
+            # Same catalogue and unchanged packs: the last good index is still usable.
             report_path = checked_path(root, Path("reports/sivananda-attempt.json"))
+        elif (regressions & previous_ids) or any(item["edition"] not in previous_retired for item in retired):
+            # The old index is history, not a promise that its packs are admissible now.
+            relative = Path(f"reports/sivananda-history/{content_digest(previous)}.json")
+            history = checked_path(root, relative)
+            if not history.exists():
+                write_json(history, previous)
+            report["previous_report"] = relative.as_posix()
+        elif previous.get("previous_report"):
+            report["previous_report"] = previous["previous_report"]
         report["report_path"] = report_path.relative_to(root).as_posix()
         write_json(report_path, report)
         return report
@@ -689,8 +751,9 @@ def main():
         parser.exit(1, f"Compilation failed ({type(error).__name__}); check the private root and catalogue.\n")
     print(f"Compiled {len(report['editions'])} English editions, "
           f"{sum(item['passages'] for item in report['editions'])} passages; "
-          f"{len(report['skipped'])} acquired editions skipped. See {report['report_path']}.")
-    return 0 if report["editions"] and report["report_path"] != "reports/sivananda-attempt.json" else 1
+          f"{len(report['skipped'])} skipped ({len(report['unavailable'])} unavailable); "
+          f"{len(report['retired'])} retired. See {report['report_path']}.")
+    return 0 if report["editions"] and not report["coverage_regressed"] else 1
 
 
 if __name__ == "__main__":

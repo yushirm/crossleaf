@@ -15,7 +15,7 @@ Milestone 1 is for development and demonstration, not a public reader release. M
 
 ## Next engineering increment
 
-The laptop refinement run processed 48 of 49 acquired English editions and verified passage identity, text and provenance against the previous reader packs. Heading context, explicit line breaks and exact repeat groups are available locally; default search excludes labelled publication and contents blocks. See the [validation report and handover](sivananda-refinement.md). Next corpus quality gate: check exclusions and mixed attribution against the originals, review PDF reading order and test local OCR on a representative sample of Sivananda Vani. Do not treat parity with the earlier compiler as a gold transcription.
+Both reviewed compiler branches reproduced 48 of 49 English editions and all 46,757 ordered passage IDs, texts, locators and source records. The follow-up bounds TOC labels, checks ordered HTML coverage, separates unavailable and retired editions, keeps recovered blocks out of the legacy locator sequence, and validates optional structure at reader import. The current private index remains intact. Review PR #10 first, then draft PR #11. See the [validation report and handover](sivananda-refinement.md). Next corpus quality gate: check exclusions and mixed attribution against the originals, review PDF reading order, and test local OCR for Sivananda Vani. Parity is not a gold transcription.
 
 Cross-edition search is merged. Keep non-English processing deferred. After corpus quality verification, add reviewed Hindu concept vocabulary and evidence-bound passage associations; no automatic doctrinal edges.
 
