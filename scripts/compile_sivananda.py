@@ -130,15 +130,34 @@ def archive_member(base, href):
 def is_image_cover(root, member, opf, package_path):
     """Recognize leading image-only covers, not arbitrary empty chapters."""
     body = root.find(".//{*}body")
-    if body is None or "".join(body.itertext()).strip():
+    if body is None:
         return False
-    if not any(element.tag.rsplit("}", 1)[-1] in {"img", "image"} for element in body.iter()):
+
+    def visible_content(element):
+        if "hidden" in element.attrib or element.tag in {
+            "{http://www.w3.org/2000/svg}title", "{http://www.w3.org/2000/svg}desc"
+        }:
+            return False, False
+        has_text = bool((element.text or "").strip())
+        has_image = element.tag in {
+            "img", "{http://www.w3.org/1999/xhtml}img",
+            "{http://www.w3.org/2000/svg}image",
+        }
+        for child in element:
+            child_text, child_image = visible_content(child)
+            has_text |= child_text or bool((child.tail or "").strip())
+            has_image |= child_image
+        return has_text, has_image
+
+    has_text, has_image = visible_content(body)
+    if has_text or not has_image:
         return False
     if re.fullmatch(r"(?:book[-_ ]?)?cover|title[-_ ]?page", Path(member).stem, re.I):
         return True
     for reference in opf.findall(".//{*}guide/{*}reference"):
-        if reference.get("type") == "cover" and reference.get("href"):
-            if archive_member(posixpath.dirname(package_path), reference["href"]) == member:
+        href = reference.get("href")
+        if reference.get("type") == "cover" and href:
+            if archive_member(posixpath.dirname(package_path), href) == member:
                 return True
     return False
 
