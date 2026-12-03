@@ -1,9 +1,10 @@
-// Private, user-reviewed concept associations; never alter source packs or infer edges.
+// Private, user-reviewed associations and explicit relationships; never alter source packs or infer edges.
 export const REVIEW_LIMIT = 500;
 export const REVIEW_FILE_LIMIT = 10 * 1024 * 1024;
 const kind = 'crossleaf-private-concept-reviews';
 const require = (condition, message) => { if (!condition) throw new Error(message); };
-export const reviewKey = (conceptId, passageId) => JSON.stringify([conceptId, passageId]);
+export const reviewKey = (conceptId, passageId, targetConceptId) =>
+  JSON.stringify(targetConceptId === undefined ? [conceptId, passageId] : [conceptId, passageId, targetConceptId]);
 
 // Textareas normalise CRLF and CR to LF. Translate their UTF-16 selections
 // back to original offsets, preserving repeated quotes and Unicode.
@@ -52,8 +53,15 @@ async function sourceFingerprint(corpus, passage, conceptId) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function makeReview(corpus, { conceptId, passageId, start, end, note, checkedOriginal }) {
+export async function makeReview(corpus, { conceptId, passageId, start, end, note, checkedOriginal, targetConceptId, relationshipLabel }) {
   require(corpus.studyVocabulary && corpus.concepts.has(conceptId), 'Choose a study vocabulary entry.');
+  const relationship = targetConceptId !== undefined || relationshipLabel !== undefined;
+  if (relationship) {
+    require(typeof targetConceptId === 'string' && corpus.concepts.has(targetConceptId) && targetConceptId !== conceptId,
+      'Choose a different target concept.');
+    require(typeof relationshipLabel === 'string' && relationshipLabel.trim().length > 0 && relationshipLabel.trim().length <= 120,
+      'Describe the direction and meaning of the relationship (1–120 characters).');
+  }
   const passage = corpus.passages.get(passageId);
   require(isReviewablePassage(passage), 'Review requires an existing passage that is not labelled publication matter or contents.');
   require(checkedOriginal === true, 'Confirm that you checked the publisher original.');
@@ -64,13 +72,25 @@ export async function makeReview(corpus, { conceptId, passageId, start, end, not
     passage.text.slice(start, end).trim(), 'Select a nonempty source span of up to 2000 characters.');
   require(validBoundary(passage.text, start) && validBoundary(passage.text, end),
     'Selection splits a Unicode character or line ending. Select the complete text.');
-  return { conceptId, passageId, start, end, quote: passage.text.slice(start, end),
-    note: note.trim(), checkedOriginal: true, fingerprint: await sourceFingerprint(corpus, passage, conceptId) };
+  const fingerprint = await sourceFingerprint(corpus, passage, conceptId);
+  const record = { conceptId, passageId, start, end, quote: passage.text.slice(start, end),
+    note: note.trim(), checkedOriginal: true, fingerprint };
+  if (!relationship) return record;
+  // Retain version-1 association fingerprints exactly. Relationships bind both
+  // concept entries, the exact selected evidence and the stated rationale to the source.
+  const targetFingerprint = await sourceFingerprint(corpus, passage, targetConceptId);
+  const label = relationshipLabel.trim();
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(
+    JSON.stringify(['relationship-v2', fingerprint, targetFingerprint, label,
+      record.start, record.end, record.quote, record.note, record.checkedOriginal])));
+  return { ...record, targetConceptId, relationshipLabel: label,
+    fingerprint: [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('') };
 }
 
 export function reviewNotebook(reviews) {
   require(reviews.size <= REVIEW_LIMIT, 'Review notebook limit reached.');
-  return { kind, version: 1, reviews: [...reviews.values()] };
+  const records = [...reviews.values()];
+  return { kind, version: records.some(row => row.targetConceptId !== undefined) ? 2 : 1, reviews: records };
 }
 
 export function serializeReviewNotebook(reviews) {
@@ -81,18 +101,46 @@ export function serializeReviewNotebook(reviews) {
 
 export async function readReviewNotebook(corpus, input) {
   require(corpus.studyVocabulary, 'Open a source-only library first.');
-  require(input?.kind === kind && input.version === 1 && Array.isArray(input.reviews) &&
+  require(input?.kind === kind && [1, 2].includes(input.version) && Array.isArray(input.reviews) &&
     input.reviews.length <= REVIEW_LIMIT, 'Invalid private review notebook.');
   const validated = new Map();
   for (const row of input.reviews) {
     require(row && typeof row === 'object', 'Invalid review record.');
+    require(input.version !== 1 || (!Object.hasOwn(row, 'targetConceptId') && !Object.hasOwn(row, 'relationshipLabel')),
+      'Relationship records require a version-2 notebook.');
     const review = await makeReview(corpus, row);
     require(review.quote === row.quote && review.fingerprint === row.fingerprint,
       'Review source has changed or its evidence or vocabulary no longer matches. Open the matching edition and review again.');
-    const key = reviewKey(review.conceptId, review.passageId);
+    const key = reviewKey(review.conceptId, review.passageId, review.targetConceptId);
     require(!validated.has(key), 'Duplicate concept and passage review.');
     validated.set(key, review);
   }
   serializeReviewNotebook(validated);
   return validated;
+}
+
+// A map contains only explicitly saved relationship records, never co-occurrence
+// or a pair of individually reviewed associations.
+export function reviewedConnections(corpus, reviews, conceptId, { workId = '' } = {}) {
+  const incoming = [], outgoing = [];
+  for (const review of reviews.values()) {
+    if (review.targetConceptId === undefined) continue;
+    const passage = corpus.passages.get(review.passageId);
+    if (!passage || (workId && passage.workId !== workId)) continue;
+    if (review.conceptId === conceptId) outgoing.push(review);
+    if (review.targetConceptId === conceptId) incoming.push(review);
+  }
+  return { incoming, outgoing };
+}
+
+/** Group only the map's neighbours; the evidence list retains every record. */
+export function relationshipNeighbours(records) {
+  const pairs = new Map();
+  for (const record of records) {
+    const key = JSON.stringify([record.conceptId, record.targetConceptId]);
+    const neighbour = pairs.get(key);
+    if (neighbour) neighbour.evidenceCount++;
+    else pairs.set(key, { from: record.conceptId, to: record.targetConceptId, evidenceCount: 1 });
+  }
+  return [...pairs.values()];
 }

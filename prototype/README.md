@@ -14,7 +14,7 @@ Open http://127.0.0.1:8000. To search the acquired library, choose **Open compil
 
 For source-only imports, the built-in [study vocabulary](../docs/study-vocabulary.md) provides literal concept mentions with highlighted original text, separate from reviewed associations and relationships. Search by term or editorial gloss; edition and structural filters apply to mentions. The synthetic demo retains its supplied concept graph. No recompile is required.
 
-To record a local concept association, open a passage, expand **Review a concept association**, select a supporting span, choose a concept, explain the association and confirm checking the publisher original. Export the private review notebook outside Git and reopen it after importing the same library. See [private reviews](../docs/private-reviews.md) for constraints and source-change handling.
+To record a local concept association, open a passage, expand **Review an association or relationship**, select a supporting span, choose a concept, explain the association and confirm checking the publisher original. To record a directional relationship, also choose a distinct target concept and enter a label and a rationale specific to the relationship; the concept map shows only explicitly saved local relationships. Export the private review notebook outside Git and reopen it after importing the same library. See [private reviews](../docs/private-reviews.md) for constraints and source-change handling.
 
 Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
