@@ -42,9 +42,10 @@ class PassageParser(HTMLParser):
         self.start_tags = Counter()
         self.buffers = {"body": [], "content": []}
         self.blocks = {"body": [], "content": []}
-        self.link_only = {"body": [], "content": []}
+        self.block_links = {"body": [], "content": []}
+        self.links = {"body": set(), "content": set()}
+        self.targets = {"body": defaultdict(list), "content": defaultdict(list)}
         self.structure = {"body": [], "content": []}
-        self.text_inside_link = {"body": False, "content": False}
         self.text_outside_link = {"body": False, "content": False}
         self.has_content = False
 
@@ -61,7 +62,9 @@ class PassageParser(HTMLParser):
             text = " ".join("".join(part if part is not None else "\n" for part in buffer).split())
             if text:
                 self.blocks[scope].append(text)
-                self.link_only[scope].append(self.text_inside_link[scope] and not self.text_outside_link[scope])
+                heading = any(tag in HEADINGS for tag, *_ in self.stack)
+                links = self.links[scope]
+                self.block_links[scope].append(tuple(links) if not (heading or self.text_outside_link[scope]) else ())
                 tag = next((item[0] for item in reversed(self.stack) if item[0] in BLOCKS), None)
                 kind = next((item[4] for item in reversed(self.stack) if item[4]), None)
                 structure = {}
@@ -79,7 +82,8 @@ class PassageParser(HTMLParser):
                         structure["lines"] = lines
                 self.structure[scope].append(structure)
             buffer.clear()
-            self.text_inside_link[scope] = self.text_outside_link[scope] = False
+            self.links[scope].clear()
+            self.text_outside_link[scope] = False
 
     def handle_starttag(self, tag, attrs):
         self.start_tags[tag] += 1
@@ -95,8 +99,8 @@ class PassageParser(HTMLParser):
         content = tag == "main" or "post-content" in (attrs.get("class") or "").split()
         hidden = "hidden" in attrs
         href = attrs.get("href") or ""
-        # Only same-book fragment links are evidence of a contents entry.
-        internal_link = tag == "a" and "#" in href and not re.match(r"(?:[a-z][a-z0-9+.-]*:|//)", href, re.I)
+        # Only a verified, forward destination in this document is TOC evidence.
+        fragment = unquote(href[1:]) if tag == "a" and href.startswith("#") else ""
         kind = None
         # Block semantics can label a passage; inline roles must not split its text.
         if tag in BLOCKS or tag in {"nav", "aside"}:
@@ -104,9 +108,12 @@ class PassageParser(HTMLParser):
             epub_types = (attrs.get(EPUB_TYPE) or "").split()
             kind = next((SEMANTICS[value] for value in epub_types +
                          [role[4:] for role in roles if role.startswith("doc-")] if value in SEMANTICS), None)
-        self.stack.append((tag, content, hidden, internal_link, kind))
-        if content and self.scope():
-            self.has_content = True
+        self.stack.append((tag, content, hidden, fragment, kind))
+        if scope := self.scope():
+            if content:
+                self.has_content = True
+            for target in {attrs.get("id"), attrs.get("name") if tag == "a" else None} - {None, ""}:
+                self.targets[scope][target].append(len(self.blocks[scope]))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -125,8 +132,8 @@ class PassageParser(HTMLParser):
         if scope := self.scope():
             self.buffers[scope].append(data)
             if data.strip():
-                if any(item[3] for item in self.stack):
-                    self.text_inside_link[scope] = True
+                if link := next((item[3] for item in reversed(self.stack) if item[0] == "a"), ""):
+                    self.links[scope].add(link)
                 else:
                     self.text_outside_link[scope] = True
 
@@ -135,7 +142,10 @@ class PassageParser(HTMLParser):
         self.flush()
         scope = "content" if self.has_content else "body"
         if with_structure:
-            return list(zip(self.blocks[scope], self.link_only[scope], self.structure[scope]))
+            targets = self.targets[scope]
+            return [(text, bool(links) and all(len(targets[link]) == 1 and
+                     index < targets[link][0] < len(self.blocks[scope]) for link in links), structure)
+                    for index, (text, links, structure) in enumerate(zip(self.blocks[scope], self.block_links[scope], self.structure[scope]))]
         return self.blocks[scope]
 
 
@@ -310,7 +320,7 @@ def classify_markup_blocks(blocks, work, edition, *, leading):
         if structure.get("kind") == "contents":
             leading = in_contents = False
             role = "contents"
-        elif leading and text.casefold() in {"contents", "table of contents"}:
+        elif leading and not in_contents and text.casefold() in {"contents", "table of contents"}:
             in_contents = True
             role = "contents"
         elif in_contents and link_only:
@@ -323,7 +333,7 @@ def classify_markup_blocks(blocks, work, edition, *, leading):
         yield text, role, structure
 
 
-def compile_edition(root, work, edition, files, *, pdf_fallback=False):
+def compile_edition(root, work, edition, files, *, required_html_orders=(), pdf_fallback=False):
     """Use one representation per edition; never merge alternate formats."""
     if not re.fullmatch(r"edition-[0-9a-f]{24}", edition["id"]):
         raise ValueError("Invalid edition ID")
@@ -332,7 +342,8 @@ def compile_edition(root, work, edition, files, *, pdf_fallback=False):
         if file["format"] == "epub":
             candidates.append([file])
     html = [file for file in files if file["format"] == "html"]
-    if html and not any(file.get("representation") == "frameset" for file in html):
+    missing_orders = set(required_html_orders) - {file.get("component_order") for file in html}
+    if html and not missing_orders and not any(file.get("representation") == "frameset" for file in html):
         if len(html) == 1:
             candidates.append(html)
         elif all(isinstance(file.get("component_order"), int) for file in html):
@@ -341,7 +352,8 @@ def compile_edition(root, work, edition, files, *, pdf_fallback=False):
                 candidates.append(sorted(html, key=lambda file: file["component_order"]))
     if pdf_fallback:
         candidates.extend([file] for file in files if file['format'] == 'pdf')
-    errors = []
+    errors = ([{"files": [file["id"] for file in html], "error": "HTML component set incomplete",
+                "missing_component_orders": sorted(missing_orders)}] if missing_orders else [])
     for group in candidates:
         try:
             passages = []
@@ -425,6 +437,20 @@ def compile_edition(root, work, edition, files, *, pdf_fallback=False):
     return None, [], errors, []
 
 
+def edition_sources(data):
+    """Inactive files contribute coverage requirements, not extraction inputs."""
+    files = defaultdict(list)
+    html_orders = defaultdict(set)
+    active = set(data.get("active_file_ids", data["files"]))
+    for file in data["files"].values():
+        eid = file["edition_id"]
+        if file["id"] in active:
+            files[eid].append(file)
+        if file["format"] == "html" and type(file.get("component_order")) is int:
+            html_orders[eid].add(file["component_order"])
+    return files, html_orders
+
+
 def read_json(path):
     return json.loads(path.read_bytes())
 
@@ -465,15 +491,17 @@ def cached_edition(root, cache_path, key, eid, files, pdf_fallback):
     return None
 
 
-def publish_edition(root, work, edition, files, fingerprint, *, pdf_fallback):
+def publish_edition(root, work, edition, files, fingerprint, *, required_html_orders, pdf_fallback):
     eid = edition["id"]
     if not re.fullmatch(r"edition-[0-9a-f]{24}", eid):
         raise ValueError("Invalid edition ID")
-    key = content_digest([fingerprint, work, edition, files])
+    key = content_digest([fingerprint, work, edition, files, sorted(required_html_orders)])
     checkpoint = checked_path(root, Path(f"compiled/sivananda-checkpoints/{eid}.json"))
     if entry := cached_edition(root, checkpoint, key, eid, files, pdf_fallback):
         return entry, [], True
-    pack, selected, errors, covers = compile_edition(root, work, edition, files, pdf_fallback=pdf_fallback)
+    pack, selected, errors, covers = compile_edition(
+        root, work, edition, files, required_html_orders=required_html_orders, pdf_fallback=pdf_fallback
+    )
     if pack is None:
         return None, errors, False
     digest = content_digest(pack)
@@ -536,11 +564,7 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
         data = read_catalogue(checked_path(root, CATALOGUE_PATH))
         if sample_ids is not None and (not sample_ids or set(sample_ids) - data["editions"].keys()):
             raise ValueError("Sample edition IDs must be present in the acquisition catalogue")
-        by_edition = defaultdict(list)
-        active = set(data.get("active_file_ids", data["files"]))
-        for file in data["files"].values():
-            if file["id"] in active:
-                by_edition[file["edition_id"]].append(file)
+        by_edition, html_orders = edition_sources(data)
         report = {"language": "English", "editions": [], "skipped": []}
         code = Path(__file__).parent
         try:
@@ -567,7 +591,8 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
                 continue
             try:
                 entry, errors, hit = publish_edition(root, data["works"][edition["work_id"]], edition,
-                                                    files, fingerprint, pdf_fallback=pdf_fallback)
+                                                    files, fingerprint, required_html_orders=html_orders[eid],
+                                                    pdf_fallback=pdf_fallback)
             except (OSError, ValueError, KeyError, RecursionError, TypeError) as error:
                 entry, errors, hit = None, [{"error": type(error).__name__}], False
             if entry is None:
