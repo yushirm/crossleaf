@@ -1,5 +1,7 @@
 # English-first local compilation
 
+For the current laptop results, sample and resume commands, and the Study Desk verification command, see [corpus refinement](sivananda-refinement.md).
+
 The acquisition catalogue is the input; no new downloads or network calls. Run from the repository root on the laptop after updating the checkout:
 
 ```powershell
