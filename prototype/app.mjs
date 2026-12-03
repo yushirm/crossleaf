@@ -25,9 +25,10 @@ function showPassage(passage, evidence) {
   const content = [
     make('h3', work.title), make('p', work.author + ' · ' + work.edition, 'meta'),
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
-    excerpt, make('p', work.rightsNotice, 'meta')
+    excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
-  if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the excerpt does not establish the proposed relationship.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
+  if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
+  if (evidence?.reviewNote) content.push(make('p', 'Review rationale: ' + evidence.reviewNote, 'meta'));
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
 }

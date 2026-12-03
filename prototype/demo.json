@@ -8,7 +8,9 @@
       "edition": "Prototype edition 1",
       "language": "en",
       "rights": "public",
-      "rightsNotice": "Original software test fixture, distributed under Apache-2.0; not a scripture or a quotation from Sivananda."
+      "rightsNotice": "Original software test fixture, distributed under Apache-2.0; not a scripture or a quotation from Sivananda.",
+      "source": "Original Crossleaf test fixture",
+      "sourceType": "Synthetic study notes"
     }
   ],
   "concepts": [
@@ -86,8 +88,11 @@
       "status": "reviewed",
       "evidence": {
         "passageId": "p1",
-        "quote": "repeated practice (abhyāsa) complements dispassion (vairāgya)"
-      }
+        "quote": "repeated practice (abhyāsa) complements dispassion (vairāgya)",
+        "start": 26,
+        "end": 87
+      },
+      "reviewNote": "The original synthetic note explicitly states the relationship."
     },
     {
       "id": "e2",
@@ -97,8 +102,11 @@
       "status": "unreviewed",
       "evidence": {
         "passageId": "p3",
-        "quote": "The terms karma yoga and abhyāsa both occur in this invented note."
-      }
+        "quote": "The terms karma yoga and abhyāsa both occur in this invented note.",
+        "start": 0,
+        "end": 66
+      },
+      "reviewNote": "The note mentions both concepts but asserts no relationship."
     }
   ]
 }

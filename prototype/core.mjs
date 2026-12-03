@@ -2,8 +2,8 @@
 export function validateCorpus(input, { publicOnly = false } = {}) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const nonempty = value => typeof value === 'string' && value.trim().length > 0;
-  const records = (items, name) => {
-    require(Array.isArray(items) && items.length > 0, name + ' must be a nonempty array');
+  const records = (items, name, allowEmpty = false) => {
+    require(Array.isArray(items) && (allowEmpty || items.length > 0), name + (allowEmpty ? ' must be an array' : ' must be a nonempty array'));
     const byId = new Map();
     for (const item of items) {
       require(item && nonempty(item.id) && !byId.has(item.id), 'Invalid or duplicate ' + name + ' ID');
@@ -15,12 +15,12 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   const works = records(input.works, 'work');
   const concepts = records(input.concepts, 'concept');
   const passages = records(input.passages, 'passage');
-  const relationships = records(input.relationships, 'relationship');
+  const relationships = records(input.relationships, 'relationship', true);
   for (const work of works.values()) {
-    for (const field of ['title', 'author', 'edition', 'language', 'rights', 'rightsNotice']) {
+    for (const field of ['title', 'author', 'edition', 'language', 'source', 'sourceType', 'rights', 'rightsNotice']) {
       require(nonempty(work[field]), 'Missing work ' + field + ': ' + work.id);
     }
-    require(['public', 'local', 'unknown'].includes(work.rights), 'Invalid rights status: ' + work.id);
+    require(['public', 'local', 'unknown', 'pending', 'restricted'].includes(work.rights), 'Invalid rights status: ' + work.id);
     require(!publicOnly || work.rights === 'public', 'Public bundle contains uncleared work: ' + work.id);
   }
   for (const concept of concepts.values()) {
@@ -33,8 +33,10 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   for (const edge of relationships.values()) {
     require(concepts.has(edge.from) && concepts.has(edge.to) && edge.from !== edge.to && nonempty(edge.label), 'Invalid relationship: ' + edge.id);
     require(['reviewed', 'unreviewed'].includes(edge.status), 'Invalid relationship status: ' + edge.id);
+    if (edge.status === 'reviewed') require(nonempty(edge.reviewNote), 'Missing review rationale: ' + edge.id);
     const passage = passages.get(edge.evidence?.passageId);
-    require(passage && nonempty(edge.evidence.quote) && passage.text.includes(edge.evidence.quote), 'Evidence does not match source: ' + edge.id);
+    const { start, end, quote } = edge.evidence ?? {};
+    require(passage && nonempty(quote) && Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end <= passage.text.length && passage.text.slice(start, end) === quote, 'Evidence does not match source: ' + edge.id);
   }
   return { works, concepts, passages, relationships };
 }
@@ -64,10 +66,10 @@ export function evidenceParts(corpus, edgeId) {
   const edge = corpus.relationships.get(edgeId);
   if (!edge) throw new Error('Unknown relationship: ' + edgeId);
   const passage = corpus.passages.get(edge.evidence.passageId);
-  const start = passage.text.indexOf(edge.evidence.quote);
+  const { start, end } = edge.evidence;
   return {
     passage, work: corpus.works.get(passage.workId), status: edge.status,
     before: passage.text.slice(0, start), quote: edge.evidence.quote,
-    after: passage.text.slice(start + edge.evidence.quote.length)
+    after: passage.text.slice(end), reviewNote: edge.reviewNote
   };
 }

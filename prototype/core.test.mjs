@@ -24,6 +24,9 @@ test('a real quote without support remains explicitly unreviewed', () => {
 test('reject dangling, mismatched, malformed and duplicate records', () => {
   for (const change of [
     data => { data.relationships[0].evidence.quote = 'invented quote'; },
+    data => { data.relationships[0].evidence.start++; },
+    data => { delete data.relationships[0].reviewNote; },
+    data => { delete data.works[0].source; },
     data => { data.relationships[0].evidence.passageId = 'missing'; },
     data => { data.relationships[0].to = 'missing'; },
     data => { data.passages[0].workId = 'missing'; },
@@ -35,7 +38,7 @@ test('reject dangling, mismatched, malformed and duplicate records', () => {
   }
 });
 test('unknown or local rights never enter the public bundle', () => {
-  for (const rights of ['unknown', 'local']) {
+  for (const rights of ['unknown', 'local', 'pending', 'restricted']) {
     const data = copy(); data.works[0].rights = rights;
     assert.equal(validateCorpus(data).works.size, 1);
     assert.throws(() => validateCorpus(data, { publicOnly: true }), /uncleared/);
@@ -55,4 +58,22 @@ test('search is accent-insensitive and handles empty/no-match input', () => {
   assert.equal(searchCorpus(corpus, 'ABHYASA').concepts[0].id, 'abhyasa');
   assert.equal(searchCorpus(corpus, '  ').concepts.length, fixture.concepts.length);
   assert.equal(searchCorpus(corpus, 'no-such-term').passages.length, 0);
+});
+
+
+test('empty relationships are valid before review', () => {
+  const data = copy(); data.relationships = [];
+  const corpus = validateCorpus(data);
+  assert.equal(conceptContext(corpus, 'vairagya').incoming.length, 0);
+});
+test('explicit evidence offsets select the intended repeated quote', () => {
+  const data = copy();
+  const edge = data.relationships[0];
+  const passage = data.passages.find(p => p.id === edge.evidence.passageId);
+  passage.text += ' ' + edge.evidence.quote;
+  edge.evidence.start = passage.text.lastIndexOf(edge.evidence.quote);
+  edge.evidence.end = edge.evidence.start + edge.evidence.quote.length;
+  const evidence = evidenceParts(validateCorpus(data), edge.id);
+  assert.equal(evidence.before.length, edge.evidence.start);
+  assert.equal(evidence.after, '');
 });
