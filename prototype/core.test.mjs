@@ -10,7 +10,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompil
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
-import { makeReview, sourceSelection, reviewKey, reviewNotebook, readReviewNotebook } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, REVIEW_LIMIT } from './reviews.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -483,4 +483,15 @@ test('restoring a notebook detects changed vocabulary meaning and heading contex
     change(changed);
     await assert.rejects(readReviewNotebook(changed, notebook), /source has changed/);
   }
+});
+
+
+test('notebook export and restored notebook enforce the same record and byte limits', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const review = await makeReview(corpus, { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    start: 0, end: 8, note: 'Synthetic rationale.', checkedOriginal: true });
+  const reviews = new Map([[reviewKey(review.conceptId, review.passageId), review]]);
+  assert.deepEqual([...(await readReviewNotebook(corpus, JSON.parse(serializeReviewNotebook(reviews)))).values()], [review]);
+  assert.throws(() => serializeReviewNotebook(new Map(Array.from({ length: REVIEW_LIMIT + 1 }, (_, index) => [index, review]))), /limit/);
+  assert.throws(() => serializeReviewNotebook(new Map([[0, { ...review, note: 'x'.repeat(10 * 1024 * 1024) }]])), /10 MiB/);
 });

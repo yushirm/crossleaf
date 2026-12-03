@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { makeReview, sourceSelection, reviewKey, reviewNotebook, readReviewNotebook, isReviewablePassage, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -22,6 +22,7 @@ let importController;
 let reviews = new Map();
 let reviewsDirty = false;
 let notebookRequest = 0;
+let hasUnsavedDraft = () => false;
 
 function updateReviewStatus(message = '') {
   byId('review-status').textContent = reviews.size + ' local associations. ' +
@@ -29,11 +30,11 @@ function updateReviewStatus(message = '') {
 }
 
 function confirmReviewReplacement() {
-  return !reviewsDirty || window.confirm('Replace unsaved local reviews? Export your private notebook first if you want to keep them.');
+  return !(reviewsDirty || hasUnsavedDraft()) || window.confirm('Discard the current review notebook or unsaved draft? Save the draft and verify your private export first if you want to keep them.');
 }
 
 window.addEventListener('beforeunload', event => {
-  if (reviewsDirty) { event.preventDefault(); event.returnValue = ''; }
+  if (reviewsDirty || hasUnsavedDraft()) { event.preventDefault(); event.returnValue = ''; }
 });
 
 function beginImport() {
@@ -42,7 +43,9 @@ function beginImport() {
   return importController.signal;
 }
 
-function showPassage(passage, evidence, mention, review) {
+function showPassage(passage, evidence, mention, review, discardDraft = false) {
+  if (!discardDraft && hasUnsavedDraft() && !window.confirm('Discard the unsaved association draft?')) return;
+  hasUnsavedDraft = () => false;
   const work = corpus.works.get(passage.workId);
   const excerpt = make('blockquote');
   if (evidence) excerpt.append(document.createTextNode(evidence.before), make('mark', evidence.quote), document.createTextNode(evidence.after));
@@ -107,27 +110,39 @@ function reviewEditor(passage, openedReview) {
   checked.type = 'checkbox';
   const status = make('p', undefined, 'meta');
   status.setAttribute('role', 'status');
+  let baseline;
+  let activeConcept;
+  let attestedSelection;
+  const snapshot = () => ({ start: source.selectionStart, end: source.selectionEnd,
+    note: note.value, checked: checked.checked });
+  const draftChanged = () => JSON.stringify(snapshot()) !== baseline;
+  checked.addEventListener('change', () => {
+    attestedSelection = checked.checked ? [source.selectionStart, source.selectionEnd] : undefined;
+  });
   const save = make('button', 'Save local association');
   save.type = 'submit';
   const remove = button('Remove saved association', () => {
     const key = reviewKey(concept.value, passage.id);
-    if (!reviews.has(key) || !window.confirm('Remove this local association?')) return;
+    if (!reviews.has(key) || !window.confirm('Remove this saved local association and discard its current draft?')) return;
     reviews = new Map(reviews);
     reviews.delete(key);
     reviewsDirty = true;
     updateReviewStatus();
     if (selection) showConcept(selection, false);
-    showPassage(passage);
+    showPassage(passage, undefined, undefined, undefined, true);
   });
   function loadExisting() {
     const existing = reviews.get(reviewKey(concept.value, passage.id));
     note.value = existing?.note || '';
     checked.checked = false;
+    attestedSelection = undefined;
+    activeConcept = concept.value;
     const displayOffset = offset => passage.text.slice(0, offset).replace(/\r\n?/g, '\n').length;
     source.setSelectionRange(existing ? displayOffset(existing.start) : 0, existing ? displayOffset(existing.end) : 0);
     remove.disabled = !existing;
     save.textContent = existing ? 'Update local association' : 'Save local association';
     status.textContent = existing ? 'Saved locally for this concept. Confirm the original again to update.' : '';
+    baseline = JSON.stringify(snapshot());
   }
   field('Concept', concept);
   field('Select the supporting text below (up to 2000 characters)', source);
@@ -136,31 +151,48 @@ function reviewEditor(passage, openedReview) {
   form.append(save, remove, status);
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (save.disabled) return;
     const previous = reviews;
+    const pending = JSON.stringify(snapshot());
     save.disabled = true;
     try {
+      if (checked.checked && (!attestedSelection || attestedSelection[0] !== source.selectionStart || attestedSelection[1] !== source.selectionEnd)) {
+        checked.checked = false;
+        attestedSelection = undefined;
+        throw new Error('Selection changed since confirmation. Check the new span against the original and confirm again.');
+      }
       const span = sourceSelection(passage.text, source.selectionStart, source.selectionEnd);
       const draft = { conceptId: concept.value, passageId: passage.id,
         ...span, note: note.value, checkedOriginal: checked.checked };
       const record = await makeReview(owner, draft);
-      if (corpus !== owner || reviews !== previous || !form.isConnected) return;
-      if (concept.value !== draft.conceptId || note.value !== draft.note || checked.checked !== draft.checkedOriginal) {
+      if (corpus !== owner || !form.isConnected) return;
+      if (reviews !== previous || concept.value !== draft.conceptId || JSON.stringify(snapshot()) !== pending) {
         throw new Error('Review changed during validation. Save again.');
       }
       const key = reviewKey(record.conceptId, record.passageId);
       if (!reviews.has(key) && reviews.size >= REVIEW_LIMIT) throw new Error('Notebook limit reached. Export before starting another notebook.');
-      reviews = new Map(reviews).set(key, record);
+      const next = new Map(reviews).set(key, record);
+      // Do not allow a notebook that the same application cannot export/reopen.
+      serializeReviewNotebook(next);
+      reviews = next;
       reviewsDirty = true;
       updateReviewStatus();
       showConcept(record.conceptId, false);
-      showPassage(passage, undefined, undefined, record);
+      showPassage(passage, undefined, undefined, record, true);
     } catch (error) {
       if (form.isConnected) status.textContent = error.message;
     } finally { save.disabled = false; }
   });
-  concept.addEventListener('change', loadExisting);
+  concept.addEventListener('change', () => {
+    if (draftChanged() && !window.confirm('Discard the unsaved association draft for the previous concept?')) {
+      concept.value = activeConcept;
+      return;
+    }
+    loadExisting();
+  });
   details.append(summary, make('p', 'Private user assessment, not independent scholarly review. Check the original source before saving; no automatic relationships are created.', 'meta'), form);
   loadExisting();
+  hasUnsavedDraft = () => form.isConnected && draftChanged();
   return details;
 }
 
@@ -316,6 +348,7 @@ function showCorpus(validated, status) {
   notebookRequest++;
   reviews = new Map();
   reviewsDirty = false;
+  hasUnsavedDraft = () => false;
   byId('review-tools').hidden = !corpus.studyVocabulary;
   updateReviewStatus();
   byId('error').textContent = '';
@@ -351,8 +384,13 @@ function showCorpus(validated, status) {
 }
 byId('export-reviews').addEventListener('click', () => {
   if (!corpus?.studyVocabulary) return;
-  const blob = new Blob([JSON.stringify(reviewNotebook(reviews), null, 2)], { type: 'application/json' });
-  if (blob.size > REVIEW_FILE_LIMIT) { updateReviewStatus('Notebook exceeds the file limit.'); return; }
+  let blob;
+  try {
+    blob = new Blob([serializeReviewNotebook(reviews)], { type: 'application/json' });
+  } catch (error) {
+    updateReviewStatus('Notebook could not be exported.');
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = make('a');
   link.href = url;
@@ -372,10 +410,12 @@ byId('import-reviews').addEventListener('change', async event => {
   try {
     if (file.size > REVIEW_FILE_LIMIT) throw new Error('Review notebook exceeds 10 MiB.');
     const validated = await readReviewNotebook(owner, JSON.parse(await file.text()));
-    if (corpus !== owner || reviews !== previous || request !== notebookRequest) return;
+    if (corpus !== owner || request !== notebookRequest) return;
+    if (reviews !== previous) { updateReviewStatus('Notebook import cancelled because local reviews changed.'); return; }
     if (!confirmReviewReplacement()) return;
     reviews = validated;
     reviewsDirty = false;
+    hasUnsavedDraft = () => false;
     updateReviewStatus('Private notebook loaded.');
     byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
     if (selection) showConcept(selection, false);

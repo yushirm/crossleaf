@@ -73,6 +73,12 @@ export function reviewNotebook(reviews) {
   return { kind, version: 1, reviews: [...reviews.values()] };
 }
 
+export function serializeReviewNotebook(reviews) {
+  const json = JSON.stringify(reviewNotebook(reviews), null, 2);
+  require(new TextEncoder().encode(json).byteLength <= REVIEW_FILE_LIMIT, 'Notebook exceeds 10 MiB. Export existing reviews before starting another notebook.');
+  return json;
+}
+
 export async function readReviewNotebook(corpus, input) {
   require(corpus.studyVocabulary, 'Open a source-only library first.');
   require(input?.kind === kind && input.version === 1 && Array.isArray(input.reviews) &&
@@ -87,5 +93,6 @@ export async function readReviewNotebook(corpus, input) {
     require(!validated.has(key), 'Duplicate concept and passage review.');
     validated.set(key, review);
   }
+  serializeReviewNotebook(validated);
   return validated;
 }
