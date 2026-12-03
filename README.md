@@ -23,7 +23,7 @@ Hinduism is the product's centre of gravity, not a demonstration dataset for a g
 
 ## Status
 
-The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. The reader, search and concept map are still planned.
+The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. A [Study Desk prototype](prototype/README.md) is available. The English-first local compiler is in review; the actual extracted corpus has not yet been validated.
 
 ## Acquire the Sivananda corpus
 
@@ -46,6 +46,11 @@ py scripts/acquire_sivananda.py --discover-only --export data/sivananda-catalogu
 ```
 
 Files are stored under `originals/sivananda/<format>/`, their provenance and acquisition state under `catalogue/sivananda.json`, and the latest run report under `reports/sivananda-last-run.json`. The [acquisition notes](docs/sivananda-acquisition.md) describe source coverage, rights and edition matching.
+
+## Compile the private reader library
+
+After acquisition, run `py scripts/compile_sivananda.py` (or use `--root` with your acquisition directory). See [compiler instructions and limits](docs/sivananda-compiler.md). Originals stay unchanged. The generated private JSON collections are not for public redistribution.
+
 
 ## Sources and licence
 

@@ -1,0 +1,153 @@
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from compile_sivananda import compile_library, html_blocks, epub_documents
+from acquire_sivananda import write_json
+
+EDITION = "edition-" + "a" * 24
+WORK = "work-test"
+HTML = b'<html><head><title>Example</title></head><body><nav>Navigation</nav><main><h1>Study</h1><p>First <em>passage</em>.</p><p>Second passage.</p></main><footer>Footer</footer></body></html>'
+
+
+class CompilerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.data = {"schema_version": 1, "works": {WORK: {"id": WORK, "author": "Synthetic author"}},
+                     "editions": {EDITION: {"id": EDITION, "work_id": WORK, "title": "Example",
+                     "language": "English", "publisher": "Example", "variant": "web",
+                     "source_urls": ["https://example.org/book"], "rights": {
+                         "local_access": "publisher_offers_free_access", "public_redistribution": "unreviewed"}}},
+                     "files": {}, "sources": {}, "leads": {}}
+
+    def add_file(self, fmt, content):
+        path = self.root / "originals/sivananda" / fmt / ("source." + fmt)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        file = {"id": "file-" + fmt, "edition_id": EDITION, "format": fmt, "status": "downloaded",
+                "local_path": path.relative_to(self.root).as_posix(),
+                "sha256": hashlib.sha256(content).hexdigest(), "download_url": "https://example.org/" + fmt}
+        self.data["files"][file["id"]] = file
+        return path
+
+    def run_compiler(self):
+        write_json(self.root / "catalogue/sivananda.json", self.data)
+        return compile_library(self.root)
+
+    def test_html_is_private_reproducible_and_source_bound(self):
+        original = self.add_file("html", HTML)
+        report = self.run_compiler()
+        pack_path = self.root / report["editions"][0]["path"]
+        first = pack_path.read_bytes()
+        pack = json.loads(first)
+        self.assertEqual([p["text"] for p in pack["passages"]], ["Study", "First passage.", "Second passage."])
+        self.assertEqual(pack["works"][0]["rights"], "local")
+        self.assertEqual(pack["concepts"], [])
+        self.assertEqual(pack["passages"][0]["source"]["sha256"], hashlib.sha256(HTML).hexdigest())
+        self.assertEqual(original.read_bytes(), HTML)
+        self.run_compiler()
+        self.assertEqual(pack_path.read_bytes(), first)
+
+    def test_non_english_and_corrupt_original_are_not_compiled(self):
+        path = self.add_file("html", HTML)
+        self.data["editions"][EDITION]["language"] = "Spanish"
+        self.assertEqual(self.run_compiler()["skipped"][0]["reason"], "non-English")
+        self.data["editions"][EDITION]["language"] = "English"
+        path.write_bytes(HTML + b"changed")
+        report = self.run_compiler()
+        self.assertEqual(report["editions"], [])
+        self.assertIn("SHA-256", report["skipped"][0]["errors"][0]["error"])
+
+    def test_epub_spine_order_and_one_format_per_edition(self):
+        self.add_file("html", HTML)
+        source = self.root / "fixture.epub"
+        with ZipFile(source, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            archive.writestr("OPS/book.opf", '<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>')
+            archive.writestr("OPS/a.xhtml", '<x:html xmlns:x="http://www.w3.org/1999/xhtml"><x:body><x:p>Alpha</x:p></x:body></x:html>')
+            archive.writestr("OPS/b.xhtml", "<html><body><p>Beta</p></body></html>")
+        self.add_file("epub", source.read_bytes())
+        self.data["files"]["file-epub"]["document_metadata"] = {"rights": ["Publisher notice", "Publisher notice"]}
+        report = self.run_compiler()
+        pack = json.loads((self.root / report["editions"][0]["path"]).read_bytes())
+        self.assertEqual([p["text"] for p in pack["passages"]], ["Beta", "Alpha"])
+        self.assertEqual(report["editions"][0]["files"], ["file-epub"])
+        self.assertEqual(pack["passages"][0]["source"]["member"], "OPS/b.xhtml")
+        self.assertEqual(pack["works"][0]["rightsNotice"].count("Publisher notice"), 1)
+
+    def test_bad_epub_falls_back_to_verified_html(self):
+        self.add_file("epub", b"not a zip")
+        self.add_file("html", HTML)
+        report = self.run_compiler()
+        self.assertEqual(report["editions"][0]["files"], ["file-html"])
+        self.assertTrue(report["editions"][0]["fallback_errors"])
+
+    def test_unordered_html_components_are_not_combined(self):
+        self.add_file("html", HTML)
+        other = dict(self.data["files"]["file-html"], id="file-html-2")
+        self.data["files"][other["id"]] = other
+        self.assertEqual(self.run_compiler()["editions"], [])
+
+    def test_unsafe_original_path_is_rejected(self):
+        self.add_file("html", HTML)
+        self.data["files"]["file-html"]["local_path"] = "../outside.html"
+        report = self.run_compiler()
+        self.assertEqual(report["editions"], [])
+        self.assertTrue(report["skipped"][0]["errors"])
+
+    def test_html_ignores_executable_and_navigation_content(self):
+        self.assertEqual(html_blocks(b"<html><body><main><p>A<script>bad</script>B</p><nav>bad</nav><p hidden>Draft</p><div hidden><p>Hidden child</p></div><p>C</p></main></body></html>"),
+                         ["A", "B", "C"])
+
+
+    def test_optional_paragraph_end_tags(self):
+        from compile_sivananda import PassageParser
+        parser = PassageParser()
+        parser.feed("<html><body>" + "<p>Paragraph" * 10000)
+        self.assertLess(len(parser.stack), 10)
+        self.assertEqual(parser.result(), ["Paragraph"] * 10000)
+
+    def test_git_ancestor_rejected(self):
+        self.root = self.root / "nested"
+        self.root.mkdir()
+        self.add_file("html", HTML)
+        (self.root.parent / ".git").mkdir()
+        with self.assertRaisesRegex(ValueError, "outside any Git checkout"):
+            self.run_compiler()
+        self.assertFalse((self.root / "compiled").exists())
+
+    def test_interrupted_report_keeps_previous_pack(self):
+        original = self.add_file("html", HTML)
+        report = self.run_compiler()
+        report_path = self.root / "reports/sivananda-compile.json"
+        old_report = report_path.read_bytes()
+        old_pack = self.root / report["editions"][0]["path"]
+        old_bytes = old_pack.read_bytes()
+        self.assertEqual(hashlib.sha256(old_bytes).hexdigest(), report["editions"][0]["sha256"])
+        updated = HTML.replace(b"Second passage.", b"Second passage.</p><p>Third passage.")
+        original.write_bytes(updated)
+        self.data["files"]["file-html"]["sha256"] = hashlib.sha256(updated).hexdigest()
+        def interrupt(path, value):
+            if path == report_path:
+                raise OSError("simulated interruption")
+            write_json(path, value)
+        with patch("compile_sivananda.write_json", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "simulated interruption"):
+                self.run_compiler()
+        self.assertEqual(report_path.read_bytes(), old_report)
+        self.assertEqual(old_pack.read_bytes(), old_bytes)
+        next_report = self.run_compiler()
+        self.assertNotEqual(next_report["editions"][0]["path"], report["editions"][0]["path"])
+        self.assertEqual(next_report["editions"][0]["passages"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

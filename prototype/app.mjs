@@ -28,6 +28,9 @@ function showPassage(passage, evidence) {
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
+  if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
+    content.push(make('p', 'Original source: ' + passage.source.url, 'meta'), make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
+  }
   if (evidence?.reviewNote) content.push(make('p', 'Review rationale: ' + evidence.reviewNote, 'meta'));
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
@@ -114,7 +117,11 @@ function loadCorpus(input, demo = false) {
   byId('query').value = '';
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
   renderResults();
-  showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
+  if (corpus.concepts.size) showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
+  else {
+    selection = undefined;
+    byId('graph').replaceChildren(make('p', 'No reviewed concept index has been built for this edition yet. Search and read the source passages.'));
+  }
 }
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 byId('import').addEventListener('change', async event => {

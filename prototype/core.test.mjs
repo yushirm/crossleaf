@@ -107,3 +107,11 @@ test('optional review notes must be nonempty strings', () => {
   delete data.relationships[0].reviewNote;
   assert.throws(() => validateCorpus(data), /Missing review rationale/);
 });
+
+test('a source-only edition is readable before concept review', () => {
+  const data = copy(); data.concepts = []; data.relationships = [];
+  for (const passage of data.passages) passage.conceptIds = [];
+  const corpus = validateCorpus(data);
+  assert.equal(corpus.concepts.size, 0);
+  assert.equal(searchCorpus(corpus, 'practice').passages.length, 1);
+});
