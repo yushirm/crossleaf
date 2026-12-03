@@ -1,12 +1,12 @@
 # Roadmap
 
-Status: proposed, not implemented. Build in small, independently reviewable increments. Keep this document current as decisions and work change.
+The foundations are documented and the Sivananda acquisition pipeline has run on the development laptop. Build in small, independently reviewable increments.
 
 | Milestone | Status | Exit gate |
 |---|---|---|
 | 0. Foundations | In review | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
-| 1. First vertical slice (development prototype) | Next | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
-| 2. Sivananda catalogue and pilot (first public reader release) | Planned | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection available through authorised free downloads or cleared bundled editions, reviewed links and source navigation |
+| 1. First vertical slice (development prototype) | Acquisition working; import and reader pending | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
+| 2. Sivananda catalogue and pilot (first public reader release) | Initial catalogue and local pilot complete; reader pending | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection available through authorised free downloads or cleared bundled editions, reviewed links and source navigation |
 | 3. Study and inquiry | Planned | Cross-book comparison, Sanskrit aliases, guided reading; optional AI answers cite source spans and abstain when evidence is insufficient |
 | 4. Wider Hindu collections | Planned | Add authorised Gita and Upanishadic material; preserve edition, tradition, language and interpretation boundaries |
 | 5. Laboratory | Later | Controlled comparisons of grounded vs ungrounded answers with matched prompts, ordinary retrieval controls, citation checks and human-reviewed evaluation |
@@ -14,6 +14,8 @@ Status: proposed, not implemented. Build in small, independently reviewable incr
 Milestone 1 is for development and demonstration, not a public reader release. Milestone 2 ships when its representative collection and the first-release features in the README are ready. Where redistribution is not documented, provide official download links and permitted local import instead of hosting the books or derived restricted content. Pending redistribution permission does not block the software or catalogue release.
 
 ## Next engineering increment
+
+Use the acquired HTML and EPUB editions to test passage extraction alongside the original PDFs. The [acquisition notes](sivananda-acquisition.md) record measured coverage and gaps.
 
 Select the simplest stack after a small experiment with representative documents. Prefer local files or SQLite/full-text search before introducing servers or graph databases. Use an ordinary 2D accessible interface and a simple data model. Build one complete workflow: import -> search -> concept -> evidence -> original passage. Do not require an API key. Keep the original text separate from derived indexes.
 
@@ -31,4 +33,4 @@ Generic non-Hindu knowledge packs, enterprise hosting, distributed services, plu
 
 ## Decisions still open
 
-Language/framework and storage selection; source edition inventory and rights; terminology and ontology review; benchmark fixtures and metrics. Record concrete decisions when evidence is available.
+Reader framework and index storage; ongoing edition reconciliation and rights review; terminology and ontology review; benchmark fixtures and metrics. Acquisition uses Python’s standard library, unchanged files and a local JSON catalogue.

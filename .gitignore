@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+/crossleaf-data/
+/originals/
+/catalogue/
+/reports/
+/.sivananda.lock
+*.part

@@ -23,7 +23,29 @@ Hinduism is the product's centre of gravity, not a demonstration dataset for a g
 
 ## Status
 
-Planning and foundations. No application or corpus is shipped yet. Technology choices remain open until the first vertical slice is evaluated.
+The Sivananda acquisition pipeline and [public source catalogue](data/sivananda-catalogue.json) are available. The reader, search and concept map are still planned.
+
+## Acquire the Sivananda corpus
+
+Install Python 3.11 or later. The downloader uses the standard library. From the repository root on Windows, run these commands in PowerShell.
+
+```powershell
+py -m unittest discover -s tests -v
+py scripts/acquire_sivananda.py --limit 8
+py scripts/acquire_sivananda.py
+```
+
+The second command downloads a small pilot. The third refreshes publisher listings and acquires new or failed files. Run it again to resume or update. Completed URLs are skipped when the original matches its recorded SHA-256.
+
+The default location is a sibling directory called `crossleaf-data`. On Windows, keep one copy on the Windows drive. If using WSL, point to the same directory through `/mnt/c` and run one downloader at a time. Use a local filesystem that supports hard links.
+
+```powershell
+py scripts/acquire_sivananda.py --root 'D:\crossleaf-data'
+py scripts/acquire_sivananda.py --verify
+py scripts/acquire_sivananda.py --discover-only --export data/sivananda-catalogue.json
+```
+
+Files are stored under `originals/sivananda/<format>/`, their provenance and acquisition state under `catalogue/sivananda.json`, and the latest run report under `reports/sivananda-last-run.json`. The [acquisition notes](docs/sivananda-acquisition.md) describe source coverage, rights and edition matching.
 
 ## Sources and licence
 
