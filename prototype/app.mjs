@@ -1,7 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
-import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -25,7 +25,8 @@ let notebookRequest = 0;
 let hasUnsavedDraft = () => false;
 
 function updateReviewStatus(message = '') {
-  byId('review-status').textContent = reviews.size + ' local associations. ' +
+  const relationships = [...reviews.values()].filter(record => record.targetConceptId !== undefined).length;
+  byId('review-status').textContent = (reviews.size - relationships) + ' local associations · ' + relationships + ' local relationships. ' +
     (reviewsDirty ? 'Edited in this session; verify your private export before leaving. ' : '') + message;
 }
 
@@ -44,7 +45,7 @@ function beginImport() {
 }
 
 function showPassage(passage, evidence, mention, review, discardDraft = false) {
-  if (!discardDraft && hasUnsavedDraft() && !window.confirm('Discard the unsaved association draft?')) return;
+  if (!discardDraft && hasUnsavedDraft() && !window.confirm('Discard the unsaved review draft?')) return;
   hasUnsavedDraft = () => false;
   const work = corpus.works.get(passage.workId);
   const excerpt = make('blockquote');
@@ -57,7 +58,13 @@ function showPassage(passage, evidence, mention, review, discardDraft = false) {
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
-  if (review) content.unshift(make('p', 'Local user-reviewed association: ' + corpus.concepts.get(review.conceptId).label, 'meta'), make('p', 'User rationale: ' + review.note));
+  if (review) {
+    const label = corpus.concepts.get(review.conceptId).label;
+    const description = review.targetConceptId === undefined ? 'Local user-reviewed association: ' + label
+      : 'Local user-reviewed relationship: ' + label + ' → ' + review.relationshipLabel + ' → ' + corpus.concepts.get(review.targetConceptId).label;
+    content.unshift(make('p', description, 'meta'), make('p', 'User rationale: ' + review.note),
+      make('p', 'User interpretation of this source; not independently verified doctrine.', 'unreviewed'));
+  }
   if (mention) content.unshift(make('p', 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
   if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
@@ -82,7 +89,7 @@ function reviewEditor(passage, openedReview) {
   const owner = corpus;
   const details = make('details', undefined, 'connection');
   details.open = Boolean(openedReview);
-  const summary = make('summary', 'Review a concept association');
+  const summary = make('summary', 'Review an association or relationship');
   const form = make('form', undefined, 'review-form');
   function field(label, control) {
     const wrapper = make('label', label);
@@ -99,6 +106,20 @@ function reviewEditor(passage, openedReview) {
     concept.append(option);
   }
   concept.value = openedReview?.conceptId || selection || '';
+  const target = make('select');
+  const association = make('option', 'None (single-concept association)');
+  association.value = '';
+  target.append(association);
+  for (const entry of owner.concepts.values()) {
+    const option = make('option', entry.label);
+    option.value = entry.id;
+    target.append(option);
+  }
+  target.value = openedReview?.targetConceptId || '';
+  const label = make('input');
+  label.type = 'text';
+  label.maxLength = 120;
+  label.placeholder = 'Describe the direction in your own words';
   const source = make('textarea');
   source.readOnly = true;
   source.rows = 6;
@@ -112,18 +133,21 @@ function reviewEditor(passage, openedReview) {
   status.setAttribute('role', 'status');
   let baseline;
   let activeConcept;
-  let attestedSelection;
+  let activeTarget;
+  let attestation;
+  const claim = () => JSON.stringify([concept.value, target.value, label.value, source.selectionStart, source.selectionEnd]);
+  const keyForSelection = () => reviewKey(concept.value, passage.id, target.value || undefined);
   const snapshot = () => ({ start: source.selectionStart, end: source.selectionEnd,
-    note: note.value, checked: checked.checked });
+    label: label.value, note: note.value, checked: checked.checked });
   const draftChanged = () => JSON.stringify(snapshot()) !== baseline;
   checked.addEventListener('change', () => {
-    attestedSelection = checked.checked ? [source.selectionStart, source.selectionEnd] : undefined;
+    attestation = checked.checked ? claim() : undefined;
   });
-  const save = make('button', 'Save local association');
+  const save = make('button', 'Save local review');
   save.type = 'submit';
-  const remove = button('Remove saved association', () => {
-    const key = reviewKey(concept.value, passage.id);
-    if (!reviews.has(key) || !window.confirm('Remove this saved local association and discard its current draft?')) return;
+  const remove = button('Remove saved review', () => {
+    const key = keyForSelection();
+    if (!reviews.has(key) || !window.confirm('Remove this saved local review and discard its current draft?')) return;
     reviews = new Map(reviews);
     reviews.delete(key);
     reviewsDirty = true;
@@ -132,22 +156,28 @@ function reviewEditor(passage, openedReview) {
     showPassage(passage, undefined, undefined, undefined, true);
   });
   function loadExisting() {
-    const existing = reviews.get(reviewKey(concept.value, passage.id));
+    const existing = reviews.get(keyForSelection());
     note.value = existing?.note || '';
+    label.value = existing?.relationshipLabel || '';
+    label.disabled = !target.value;
     checked.checked = false;
-    attestedSelection = undefined;
+    attestation = undefined;
     activeConcept = concept.value;
+    activeTarget = target.value;
     const displayOffset = offset => passage.text.slice(0, offset).replace(/\r\n?/g, '\n').length;
     source.setSelectionRange(existing ? displayOffset(existing.start) : 0, existing ? displayOffset(existing.end) : 0);
     remove.disabled = !existing;
-    save.textContent = existing ? 'Update local association' : 'Save local association';
-    status.textContent = existing ? 'Saved locally for this concept. Confirm the original again to update.' : '';
+    const recordType = target.value ? 'relationship' : 'association';
+    save.textContent = (existing ? 'Update local ' : 'Save local ') + recordType;
+    status.textContent = existing ? 'Saved locally. Confirm the original again to update.' : '';
     baseline = JSON.stringify(snapshot());
   }
-  field('Concept', concept);
+  field('Concept (relationship starts here)', concept);
+  field('Target concept (optional)', target);
+  field('Directional relationship label (required for a relationship)', label);
   field('Select the supporting text below (up to 2000 characters)', source);
-  field('Why does this source support the concept?', note);
-  field('I checked this span and its context against the publisher original. ', checked);
+  field('Explain why the exact span supports this association or specific relationship; mere co-occurrence is not evidence.', note);
+  field('I checked this span, context and specific association or relationship against the publisher original. ', checked);
   form.append(save, remove, status);
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -156,20 +186,22 @@ function reviewEditor(passage, openedReview) {
     const pending = JSON.stringify(snapshot());
     save.disabled = true;
     try {
-      if (checked.checked && (!attestedSelection || attestedSelection[0] !== source.selectionStart || attestedSelection[1] !== source.selectionEnd)) {
+      if (checked.checked && attestation !== claim()) {
         checked.checked = false;
-        attestedSelection = undefined;
-        throw new Error('Selection changed since confirmation. Check the new span against the original and confirm again.');
+        attestation = undefined;
+        throw new Error('Claim or selection changed since confirmation. Check the original and confirm again.');
       }
       const span = sourceSelection(passage.text, source.selectionStart, source.selectionEnd);
+      const pendingClaim = claim();
       const draft = { conceptId: concept.value, passageId: passage.id,
-        ...span, note: note.value, checkedOriginal: checked.checked };
+        ...span, note: note.value, checkedOriginal: checked.checked,
+        ...(target.value ? { targetConceptId: target.value, relationshipLabel: label.value } : {}) };
       const record = await makeReview(owner, draft);
       if (corpus !== owner || !form.isConnected) return;
-      if (reviews !== previous || concept.value !== draft.conceptId || JSON.stringify(snapshot()) !== pending) {
+      if (reviews !== previous || claim() !== pendingClaim || JSON.stringify(snapshot()) !== pending) {
         throw new Error('Review changed during validation. Save again.');
       }
-      const key = reviewKey(record.conceptId, record.passageId);
+      const key = reviewKey(record.conceptId, record.passageId, record.targetConceptId);
       if (!reviews.has(key) && reviews.size >= REVIEW_LIMIT) throw new Error('Notebook limit reached. Export before starting another notebook.');
       const next = new Map(reviews).set(key, record);
       // Do not allow a notebook that the same application cannot export/reopen.
@@ -183,13 +215,16 @@ function reviewEditor(passage, openedReview) {
       if (form.isConnected) status.textContent = error.message;
     } finally { save.disabled = false; }
   });
-  concept.addEventListener('change', () => {
-    if (draftChanged() && !window.confirm('Discard the unsaved association draft for the previous concept?')) {
+  function changeConcepts() {
+    if (draftChanged() && !window.confirm('Discard the unsaved draft for the previous concept selection?')) {
       concept.value = activeConcept;
+      target.value = activeTarget;
       return;
     }
     loadExisting();
-  });
+  }
+  concept.addEventListener('change', changeConcepts);
+  target.addEventListener('change', changeConcepts);
   details.append(summary, make('p', 'Private user assessment, not independent scholarly review. Check the original source before saving; no automatic relationships are created.', 'meta'), form);
   loadExisting();
   hasUnsavedDraft = () => form.isConnected && draftChanged();
@@ -279,7 +314,7 @@ function showVocabularyConcept(id, focus) {
     mentionHeading,
     make('p', mentions.length.toLocaleString() + ' matching passages across ' + editions.size + ' editions. Respects the edition and structural filters.', 'meta'),
     status, list, more);
-  const reviewed = [...reviews.values()].filter(record => record.conceptId === id &&
+  const reviewed = [...reviews.values()].filter(record => record.targetConceptId === undefined && record.conceptId === id &&
     (!byId('work-filter').value || corpus.passages.get(record.passageId).workId === byId('work-filter').value));
   const reviewSection = make('section', undefined, 'connection');
   reviewSection.append(make('h3', 'Your reviewed associations'), make('p', reviewed.length + ' local user-reviewed passages; not independently verified.', 'meta'));
@@ -294,19 +329,16 @@ function showVocabularyConcept(id, focus) {
   }
   reviewSection.append(reviewedList);
   graph.insertBefore(reviewSection, mentionHeading);
+  graph.insertBefore(privateRelationshipSection(id), reviewSection);
   if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
   appendBatch();
   if (focus) byId('explore-title').focus();
 }
 
-function showConcept(id, focus = true) {
-  selection = id;
-  if (corpus.studyVocabulary) return showVocabularyConcept(id, focus);
-  const { concept, incoming, outgoing, passages } = conceptContext(corpus, id);
-  const graph = byId('graph');
+function focusedMap(concept, incoming, outgoing, ariaLabel = 'Focused concept map') {
   const map = make('div', undefined, 'map');
   map.setAttribute('role', 'group');
-  map.setAttribute('aria-label', 'Focused concept map');
+  map.setAttribute('aria-label', ariaLabel);
   const column = (edges, direction) => {
     const div = make('div', undefined, 'map-column ' + direction);
     div.append(make('p', direction === 'incoming' ? 'Incoming →' : '→ Outgoing'));
@@ -319,6 +351,39 @@ function showConcept(id, focus = true) {
     return div;
   };
   map.append(column(incoming, 'incoming'), make('div', concept.label, 'focus-node'), column(outgoing, 'outgoing'));
+  return map;
+}
+
+function privateRelationshipSection(id) {
+  const section = make('section', undefined, 'connection');
+  const { incoming, outgoing } = reviewedConnections(corpus, reviews, id, { workId: byId('work-filter').value });
+  const edges = [...incoming, ...outgoing];
+  section.append(make('h3', 'Your reviewed relationships'),
+    make('p', 'Private user interpretations with explicit source evidence. Not independently verified or automatically inferred.', 'unreviewed'));
+  if (!edges.length) {
+    section.append(make('p', 'No local relationships in the selected editions. Review a supporting passage to record one.', 'meta'));
+    return section;
+  }
+  const asEdge = record => ({ from: record.conceptId, to: record.targetConceptId });
+  section.append(focusedMap(corpus.concepts.get(id), incoming.map(asEdge), outgoing.map(asEdge), 'Local user-reviewed concept map'));
+  for (const record of edges) {
+    const passage = corpus.passages.get(record.passageId);
+    const item = make('div', undefined, 'connection');
+    item.append(make('p', corpus.concepts.get(record.conceptId).label + ' → ' +
+      record.relationshipLabel + ' → ' + corpus.concepts.get(record.targetConceptId).label),
+      make('p', corpus.works.get(passage.workId).title + ' · ' + passage.locator, 'meta'),
+      button('Inspect local relationship evidence', () => showPassage(passage, undefined, undefined, record)));
+    section.append(item);
+  }
+  return section;
+}
+
+function showConcept(id, focus = true) {
+  selection = id;
+  if (corpus.studyVocabulary) return showVocabularyConcept(id, focus);
+  const { concept, incoming, outgoing, passages } = conceptContext(corpus, id);
+  const graph = byId('graph');
+  const map = focusedMap(concept, incoming, outgoing);
   graph.replaceChildren(make('h3', concept.label), make('p', concept.aliases.join(' · '), 'meta'), map, make('h3', 'Relationships'));
   const edges = [...incoming, ...outgoing];
   if (!edges.length) graph.append(make('p', 'No relationships recorded.'));

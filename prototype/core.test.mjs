@@ -10,7 +10,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompil
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
-import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, REVIEW_LIMIT } from './reviews.mjs';
+import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, REVIEW_LIMIT } from './reviews.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -424,7 +424,7 @@ test('private notebook round-trips and rejects stale source, duplicates and chan
     { ...notebook, reviews: [review, review] },
     { ...notebook, reviews: [{ ...review, quote: 'invented text' }] },
     { ...notebook, reviews: [{ ...review, checkedOriginal: false }] },
-    { ...notebook, version: 2 }
+    { ...notebook, version: 3 }
   ]) await assert.rejects(readReviewNotebook(corpus, invalid));
   const changed = withStudyVocabulary(vocabularyFixture());
   changed.passages.get('literal').text += ' Changed outside the selected span.';
@@ -494,4 +494,59 @@ test('notebook export and restored notebook enforce the same record and byte lim
   assert.deepEqual([...(await readReviewNotebook(corpus, JSON.parse(serializeReviewNotebook(reviews)))).values()], [review]);
   assert.throws(() => serializeReviewNotebook(new Map(Array.from({ length: REVIEW_LIMIT + 1 }, (_, index) => [index, review]))), /limit/);
   assert.throws(() => serializeReviewNotebook(new Map([[0, { ...review, note: 'x'.repeat(10 * 1024 * 1024) }]])), /10 MiB/);
+});
+
+
+test('two reviewed concept associations never imply a relationship', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const draft = { passageId: 'literal', start: 0, end: 24, note: 'Synthetic rationale.',
+    checkedOriginal: true };
+  const reviews = new Map();
+  for (const conceptId of ['vocabulary-karma-yoga', 'vocabulary-vairagya']) {
+    const record = await makeReview(corpus, { ...draft, conceptId });
+    reviews.set(reviewKey(conceptId, record.passageId), record);
+  }
+  assert.deepEqual(reviewedConnections(corpus, reviews, 'vocabulary-karma-yoga'), { incoming: [], outgoing: [] });
+  assert.equal(reviewNotebook(reviews).version, 1);
+  assert.deepEqual([...(await readReviewNotebook(corpus, reviewNotebook(reviews))).values()], [...reviews.values()]);
+});
+
+test('explicit directional relationships coexist with associations and round-trip privately', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const draft = { conceptId: 'vocabulary-karma-yoga', passageId: 'literal', start: 0, end: 24,
+    note: 'Synthetic relationship review, not a doctrinal claim.', checkedOriginal: true };
+  const association = await makeReview(corpus, draft);
+  const relationship = await makeReview(corpus, { ...draft, targetConceptId: 'vocabulary-vairagya',
+    relationshipLabel: 'Synthetic directional test' });
+  const reviews = new Map([association, relationship].map(record => [
+    reviewKey(record.conceptId, record.passageId, record.targetConceptId), record]));
+  const notebook = reviewNotebook(reviews);
+  assert.equal(notebook.version, 2);
+  assert.equal(reviews.size, 2);
+  assert.equal(relationship.quote, corpus.passages.get('literal').text.slice(0, 24));
+  const restored = await readReviewNotebook(corpus, JSON.parse(serializeReviewNotebook(reviews)));
+  assert.deepEqual([...restored.values()], [...reviews.values()]);
+  assert.deepEqual(reviewedConnections(corpus, restored, draft.conceptId).outgoing, [relationship]);
+  assert.deepEqual(reviewedConnections(corpus, restored, relationship.targetConceptId).incoming, [relationship]);
+  assert.deepEqual(reviewedConnections(corpus, restored, draft.conceptId, { workId: 'second' }).outgoing, []);
+  assert.equal(corpus.relationships.size, 0);
+  assert.deepEqual(corpus.passages.get('literal').conceptIds, []);
+  for (const invalid of [
+    { ...notebook, version: 1 },
+    { ...notebook, reviews: [relationship, relationship] },
+    { ...notebook, reviews: [{ ...relationship, relationshipLabel: 'Different label' }] },
+    { ...notebook, reviews: [{ ...relationship, targetConceptId: 'vocabulary-moksha' }] },
+    { ...notebook, reviews: [{ ...relationship, quote: 'invented evidence' }] }
+  ]) await assert.rejects(readReviewNotebook(corpus, invalid));
+  const changed = withStudyVocabulary(vocabularyFixture());
+  changed.concepts.get('vocabulary-vairagya').gloss = 'Changed meaning';
+  await assert.rejects(readReviewNotebook(changed, notebook), /source has changed/);
+  for (const extra of [
+    { targetConceptId: draft.conceptId, relationshipLabel: 'Self' },
+    { targetConceptId: 'missing', relationshipLabel: 'Test' },
+    { targetConceptId: 'vocabulary-vairagya', relationshipLabel: ' ' },
+    { targetConceptId: 'vocabulary-vairagya' },
+    { relationshipLabel: 'No target' },
+    { targetConceptId: 'vocabulary-vairagya', relationshipLabel: 'Test', checkedOriginal: false }
+  ]) await assert.rejects(makeReview(corpus, { ...draft, ...extra }));
 });
