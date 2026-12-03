@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+/crossleaf-data/
+/originals/
+/reports/
+*.part
