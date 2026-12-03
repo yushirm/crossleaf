@@ -1,4 +1,4 @@
-import { validateCorpus, searchCorpus, conceptContext, evidenceParts } from './core.mjs';
+import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -15,7 +15,13 @@ const button = (label, action, className) => {
 };
 let corpus;
 let selection;
-let importVersion = 0;
+let importController;
+
+function beginImport() {
+  importController?.abort();
+  importController = new AbortController();
+  return importController.signal;
+}
 
 function showPassage(passage, evidence) {
   const work = corpus.works.get(passage.workId);
@@ -32,12 +38,20 @@ function showPassage(passage, evidence) {
     content.push(make('p', 'Original source: ' + passage.source.url, 'meta'), make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
   }
   if (evidence?.reviewNote) content.push(make('p', 'Review rationale: ' + evidence.reviewNote, 'meta'));
+  const { previous, next, position, total } = adjacentPassages(corpus, passage.id);
+  const navigation = make('div', undefined, 'passage-navigation');
+  const back = button('Previous passage', () => showPassage(previous));
+  const forward = button('Next passage', () => showPassage(next));
+  back.disabled = !previous;
+  forward.disabled = !next;
+  navigation.append(back, make('span', position + ' / ' + total, 'meta'), forward);
+  content.push(navigation);
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
 }
 
 function renderResults() {
-  const found = searchCorpus(corpus, byId('query').value);
+  const found = searchCorpus(corpus, byId('query').value, { workId: byId('work-filter').value });
   const results = byId('results');
   results.replaceChildren(make('p', found.concepts.length + ' concepts · ' + found.passages.length + ' passages', 'meta'));
   const addList = (title, entries, action, label) => {
@@ -56,7 +70,12 @@ function renderResults() {
       const start = shown;
       for (const entry of entries.slice(shown, shown + batchSize)) {
         const item = make('li');
-        item.append(button(label(entry), () => action(entry)));
+        const result = button(label(entry), () => action(entry));
+        if (title === 'Passages') {
+          const preview = entry.text.length > 160 ? entry.text.slice(0, 160) + '…' : entry.text;
+          result.append(make('span', preview, 'result-preview'));
+        }
+        item.append(result);
         list.append(item);
       }
       shown = list.children.length;
@@ -110,31 +129,67 @@ function showConcept(id, focus = true) {
 }
 
 function loadCorpus(input, demo = false) {
-  const validated = validateCorpus(input, { publicOnly: demo });
+  showCorpus(validateCorpus(input, { publicOnly: demo }), demo ? 'Synthetic demonstration only. No scripture or Sivananda quotation is included.' : 'Local user-supplied corpus. Attribution, review and rights metadata are supplied by its creator; not independently verified.');
+}
+
+function showCorpus(validated, status) {
   corpus = validated;
   byId('error').textContent = '';
-  byId('status').textContent = demo ? 'Synthetic demonstration only. No scripture or Sivananda quotation is included.' : 'Local user-supplied corpus. Attribution, review and rights metadata are supplied by its creator; not independently verified.';
+  byId('status').textContent = status;
+  const filter = byId('work-filter');
+  const all = make('option', 'All editions');
+  all.value = '';
+  filter.replaceChildren(all);
+  for (const work of [...corpus.works.values()].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {
+    const option = make('option', work.title + ' · ' + work.edition + ' · ' + work.id.slice(-8));
+    option.value = work.id;
+    filter.append(option);
+  }
+  filter.value = '';
+  filter.disabled = corpus.works.size < 2;
   byId('query').value = '';
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
   renderResults();
   if (corpus.concepts.size) showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
   else {
     selection = undefined;
-    byId('graph').replaceChildren(make('p', 'No reviewed concept index has been built for this edition yet. Search and read the source passages.'));
+    byId('graph').replaceChildren(make('p', 'No reviewed concept index has been built for this corpus yet. Search and read the source passages.'));
   }
 }
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
+byId('work-filter').addEventListener('change', () => { if (corpus) renderResults(); });
+byId('library').addEventListener('change', async event => {
+  const files = Array.from(event.target.files);
+  if (!files.length) return;
+  event.target.value = '';
+  const signal = beginImport();
+  byId('error').textContent = '';
+  byId('progress').textContent = 'Verifying current library packs…';
+  try {
+    const validated = await loadCompiledLibrary(files, { signal });
+    if (!signal.aborted) {
+      showCorpus(validated, 'Private local library · ' + validated.works.size + ' editions · ' + validated.passages.size.toLocaleString() + ' passages. Extraction and passage-level attribution not independently reviewed.');
+    }
+  } catch (error) {
+    if (!signal.aborted) byId('error').textContent = 'Library import failed; previous corpus unchanged. ' + error.message;
+  } finally {
+    if (!signal.aborted) byId('progress').textContent = '';
+  }
+});
 byId('import').addEventListener('change', async event => {
   const file = event.target.files[0];
   if (!file) return;
-  const version = ++importVersion;
+  event.target.value = '';
+  const signal = beginImport();
+  byId('progress').textContent = '';
+  byId('error').textContent = '';
   try {
     if (file.size > 10 * 1024 * 1024) throw new Error('Prototype limit: 10 MiB per corpus.');
     const parsed = JSON.parse(await file.text());
-    if (version === importVersion) loadCorpus(parsed);
+    if (!signal.aborted) loadCorpus(parsed);
   } catch (error) {
-    if (version === importVersion) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
-  } finally { if (version === importVersion) event.target.value = ''; }
+    if (!signal.aborted) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
+  }
 });
 try {
   const response = await fetch('./demo.json');
