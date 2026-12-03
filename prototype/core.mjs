@@ -86,9 +86,11 @@ export function searchCorpus(corpus, query, { workId = '', includeStructural = f
     })));
   }
   return {
-    concepts: [...corpus.concepts.values()].filter(c => corpus.studyVocabulary
-      ? vocabularyTerms.every(term => normaliseVocabulary([c.label, ...c.aliases, c.gloss].join(' ')).includes(term))
-      : matches(normalise([c.label, ...c.aliases].join(' ')))),
+    concepts: [...corpus.concepts.values()].filter(c => {
+      if (!corpus.studyVocabulary) return matches(normalise([c.label, ...c.aliases].join(' ')));
+      const searchable = normaliseVocabulary([c.label, ...c.aliases, c.gloss].join(' '));
+      return vocabularyTerms.every(term => searchable.includes(term));
+    }),
     passages: searchablePassages.get(corpus)
       .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !passage.role) && matches(searchable))
       .map(({ passage }) => passage)

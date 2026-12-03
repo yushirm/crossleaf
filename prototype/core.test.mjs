@@ -383,3 +383,14 @@ test('vocabulary handles dash variants and Indic join controls without matching 
   assert.equal(match.passage.text.slice(match.start, match.end), match.quote);
   assert(!vocabularyMentions(corpus, 'vocabulary-karma').some(m => m.passage.id === 'joiner'));
 });
+
+
+test('editorial glosses and title matches never become source mention evidence', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const results = searchCorpus(corpus, 'Karma Yoga');
+  assert(results.passages.some(p => p.id === 'metadata'));
+  assert(!vocabularyMentions(corpus, 'vocabulary-karma-yoga').some(m => m.passage.id === 'metadata'));
+  assert.equal(searchCorpus(corpus, 'liberation').concepts[0].id, 'vocabulary-moksha');
+  assert.equal(searchCorpus(corpus, 'liberation').passages.length, 0);
+  assert.deepEqual(vocabularyMentions(corpus, 'vocabulary-moksha').map(m => m.quote), ['Moksha']);
+});

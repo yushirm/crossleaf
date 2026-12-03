@@ -11,7 +11,7 @@ The vocabulary and glosses are original editorial metadata, not reproduced publi
 
 ## Workflow
 
-Open a compiled library folder or source-only version-1 pack in Study Desk. The built-in vocabulary appears only when the corpus has no supplied concepts. Search a term or its gloss, select an entry, and inspect the first matching source span in each passage. Edition and structural-content filters apply to the mention list. The ordinary text search remains available. Existing imported concepts and relationships, including the synthetic demonstration, are unchanged.
+Open a compiled library folder or source-only version-1 pack in Study Desk. The built-in vocabulary appears only when the corpus has no supplied concepts. Search a term or its gloss, select an entry, and inspect the first matching source span in each passage. The vocabulary selection starts empty on import, and the text search list is separate from terminology matches. Edition and structural-content filters apply to the mention list. The ordinary text search remains available. Existing imported concepts and relationships, including the synthetic demonstration, are unchanged.
 
 Matching is local and in memory. It folds Latin diacritics and case, ignores Unicode join controls for vocabulary matching (not source display), matches whole Unicode word tokens, permits whitespace or dash separators in phrases and vocabulary queries, and supports listed joined spellings. It matches passage text only, not book titles, locators, English glosses or unrelated aliases. The first exact span per passage is displayed with original UTF-16 offsets. No corpus files, passage IDs, rights records or concept associations are modified. No network service, embedding model or generated edge is involved.
 

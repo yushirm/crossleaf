@@ -31,4 +31,4 @@ Shortcut: 10 MiB per JSON pack and 128 MiB aggregate compiled-library import lim
 
 ## Roadmap status
 
-Foundation, acquisition and compiler are merged. Cross-edition library import is merged and confirmed on 48 acquired English editions. Conservative structural classification and corpus refinement are merged. The first study vocabulary and literal mention discovery increment is in review; representative real matches and source extraction quality still require verification. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.
+Foundation, acquisition and compiler are merged. Cross-edition library import is merged and confirmed on 48 acquired English editions. Conservative structural classification and corpus refinement are merged. The study vocabulary and literal mention discovery increment provides candidates for review; representative real matches and source extraction quality still require verification. Do not mark the Sivananda pilot or first public reader release complete until a representative real corpus is integrated and validated.

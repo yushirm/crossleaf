@@ -36,7 +36,7 @@ function showPassage(passage, evidence, mention) {
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
-  if (mention) content.unshift(make('p', 'Literal terminology match · not a reviewed concept association', 'unreviewed'));
+  if (mention) content.unshift(make('p', 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
   if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
   if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
@@ -60,8 +60,8 @@ function renderResults() {
     workId: byId('work-filter').value, includeStructural: byId('include-structural').checked
   });
   const results = byId('results');
-  results.replaceChildren(make('p', found.concepts.length + ' concepts · ' + found.passages.length + ' passages', 'meta'));
-  const addList = (title, entries, action, label) => {
+  results.replaceChildren(make('p', found.concepts.length + (corpus.studyVocabulary ? ' vocabulary entries' : ' concepts') + ' · ' + found.passages.length + ' text search matches', 'meta'));
+  const addList = (title, entries, action, label, previewText = false) => {
     results.append(make('h3', title));
     const list = make('ul');
     if (!entries.length) {
@@ -78,7 +78,7 @@ function renderResults() {
       for (const entry of entries.slice(shown, shown + batchSize)) {
         const item = make('li');
         const result = button(label(entry), () => action(entry));
-        if (title === 'Passages') {
+        if (previewText) {
           const preview = entry.text.length > 160 ? entry.text.slice(0, 160) + '…' : entry.text;
           result.append(make('span', preview, 'result-preview'));
         }
@@ -93,8 +93,8 @@ function renderResults() {
     results.append(count, list, more);
     appendBatch();
   };
-  addList('Concepts', found.concepts, c => showConcept(c.id), c => c.label);
-  addList('Passages', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator);
+  addList(corpus.studyVocabulary ? 'Study vocabulary' : 'Concepts', found.concepts, c => showConcept(c.id), c => c.label);
+  addList('Text search', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator, true);
 }
 
 function showVocabularyConcept(id, focus) {
@@ -133,7 +133,7 @@ function showVocabularyConcept(id, focus) {
   graph.replaceChildren(make('h3', concept.label), make('p', concept.gloss),
     make('p', 'Editorial search gloss · meanings depend on source and tradition.', 'meta'),
     make('p', concept.aliases.join(' · '), 'meta'),
-    make('p', 'Unreviewed literal mentions · not a claim about doctrine or a verified relationship.', 'unreviewed'),
+    make('p', 'Unreviewed terminology matches · not a claim about doctrine or a verified relationship.', 'unreviewed'),
     make('h3', 'Source mentions'),
     make('p', mentions.length.toLocaleString() + ' matching passages across ' + editions.size + ' editions. Respects the edition and structural filters.', 'meta'),
     status, list, more);
@@ -208,7 +208,11 @@ function showCorpus(validated, status) {
   byId('query').value = '';
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
   renderResults();
-  if (corpus.concepts.size) showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
+  if (corpus.studyVocabulary) {
+    // A source-only import should not scan an arbitrary concept before the reader chooses one.
+    selection = undefined;
+    byId('graph').replaceChildren(make('p', 'Choose a study vocabulary entry to discover matching source passages. Text search results are separate; a term match is not a reviewed association.'));
+  } else if (corpus.concepts.size) showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
   else {
     selection = undefined;
     byId('graph').replaceChildren(make('p', 'No reviewed concept index has been built for this corpus yet. Search and read the source passages.'));
