@@ -28,6 +28,7 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
   }
   for (const passage of passages.values()) {
     require(works.has(passage.workId) && nonempty(passage.locator) && nonempty(passage.text), 'Invalid passage: ' + passage.id);
+    if ('role' in passage) require(['publication', 'contents'].includes(passage.role), 'Invalid structural passage role: ' + passage.id);
     require(Array.isArray(passage.conceptIds) && new Set(passage.conceptIds).size === passage.conceptIds.length && passage.conceptIds.every(id => concepts.has(id)), 'Invalid passage concepts: ' + passage.id);
   }
   for (const edge of relationships.values()) {
@@ -46,7 +47,7 @@ export function validateCorpus(input, { publicOnly = false } = {}) {
 const normalise = value => value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').toLowerCase().trim();
 // shortcut: cached linear search for a laptop-sized corpus; adopt an index if measured latency warrants it.
 const searchablePassages = new WeakMap();
-export function searchCorpus(corpus, query, { workId = '' } = {}) {
+export function searchCorpus(corpus, query, { workId = '', includeStructural = false } = {}) {
   const terms = normalise(query).split(/\s+/).filter(Boolean);
   const matches = value => terms.every(term => value.includes(term));
   if (!searchablePassages.has(corpus)) {
@@ -57,7 +58,7 @@ export function searchCorpus(corpus, query, { workId = '' } = {}) {
   return {
     concepts: [...corpus.concepts.values()].filter(c => matches(normalise([c.label, ...c.aliases].join(' ')))),
     passages: searchablePassages.get(corpus)
-      .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && matches(searchable))
+      .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !passage.role) && matches(searchable))
       .map(({ passage }) => passage)
   };
 }

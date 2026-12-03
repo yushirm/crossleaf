@@ -285,3 +285,20 @@ test('cancelling a folder load stops further reads and never returns a partial c
   const replacement = await loadCompiledLibrary(f.files);
   assert.equal(replacement.passages.size, 4);
 });
+
+test('study search excludes labelled structural blocks but preserves source navigation', () => {
+  const data = copy();
+  const workId = data.works[0].id;
+  data.passages.unshift(
+    { id: 'front', workId, locator: 'block 1', text: 'Practice copyright', role: 'publication', conceptIds: [] },
+    { id: 'toc', workId, locator: 'block 2', text: 'Practice', role: 'contents', conceptIds: [] },
+    { id: 'short', workId, locator: 'block 3', text: 'Om', conceptIds: [] }
+  );
+  const corpus = validateCorpus(data);
+  assert(!searchCorpus(corpus, 'practice').passages.some(p => p.role));
+  assert.deepEqual(searchCorpus(corpus, 'practice', { includeStructural: true }).passages.filter(p => p.role).map(p => p.id), ['front', 'toc']);
+  assert.equal(searchCorpus(corpus, 'Om').passages[0].id, 'short');
+  assert.equal(adjacentPassages(corpus, 'front').next.id, 'toc');
+  data.passages[0].role = 'discard';
+  assert.throws(() => validateCorpus(data), /Invalid structural passage role/);
+});

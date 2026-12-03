@@ -1,5 +1,9 @@
 # English-first local compilation
 
+Default study search excludes identifiable publication matter and blocks explicitly marked as part of a TOC (`role="doc-toc"` or EPUB `epub:type="toc"`). The compiler does not infer membership from a heading, a fragment link or a document base URL. Unmarked TOC entries, including EPUB continuations, remain searchable to avoid hiding teachings. The toggle and source navigation still include labelled blocks.
+
+An ordered HTML set is incomplete if an active component is missing for a catalogue-known position, even if the missing URL is retired. Retired files are not read or restored. An active replacement at the same position or a complete alternate format can still supply the edition.
+
 The acquisition catalogue is the input; no new downloads or network calls. Run from the repository root on the laptop after updating the checkout:
 
 ```powershell
@@ -25,6 +29,10 @@ py scripts/compile_sivananda.py --pdf-fallback
 ```
 
 PDF extraction retains one normalized passage per physical PDF page and its source hash. It does not reconstruct printed page numbers, verse boundaries, columns or reading order. Empty pages and pages containing only a numeric page label or page counter (such as Page 2 of 2 or 2 / 2) reject that representation rather than silently omitting possible scanned content. This conservative check also rejects a genuinely numeric-only page; it is not a general scan detector. Unsupported PDF stream filters are reported as representation failures, and compilation continues with other candidates or editions. Inspect the actual books before relying on the output. The default command remains dependency-free; EPUB and HTML retain priority. No external service or OCR is used.
+
+## Study content classification
+
+The compiler retains every extracted block and its existing identifier and locator. It labels a narrow leading sequence of identifiable publication blocks and explicit contents headings with subsequent link-only entries. The report records counts per edition as `structural_blocks`. Search excludes those labels by default; the full-source toggle and adjacent-passage navigation still expose them. No length-based discard, rewriting, or semantic attribution is performed. PDF text remains page-level and unclassified. Unlabelled blocks are not certified teachings: unlinked contents, other boilerplate and malformed extraction may still require review. Recompile with the same PDF fallback option to regenerate the labelled packs.
 
 ## Limits and quality gates
 

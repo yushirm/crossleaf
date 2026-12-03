@@ -58,6 +58,87 @@ class CompilerTests(unittest.TestCase):
         self.run_compiler()
         self.assertEqual(pack_path.read_bytes(), first)
 
+    def test_publication_and_contents_are_labelled_without_losing_source_blocks(self):
+        markup = """<html><body><p>Example</p><p>By</p><p>Synthetic author</p>
+        <p>A DIVINE LIFE SOCIETY PUBLICATION</p><p>World Wide Web (WWW) Edition : 1999</p>
+        <p>WWW site: https://www.dlshq.org/</p><p>This WWW reprint is for free distribution</p>
+        <p>© The Divine Life Trust Society</p><p>Published By THE DIVINE LIFE SOCIETY P.O. Example</p>
+        <h2>CONTENTS</h2><p><a href="#chapter">Study</a></p><p><a href="next.xhtml#one">Practice</a></p>
+        <h2 id="chapter">Study</h2><p>ॐ</p><p>By</p><p>Abhyāsa.</p>
+        <p>See <a href="#note">note</a> for context.</p></body></html>""".encode()
+        self.add_file("html", markup)
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p["text"] for p in pack["passages"]], html_blocks(markup))
+        self.assertEqual([p.get("role") for p in pack["passages"]],
+                         ["publication"] * 9 + [None] * 8)
+        self.assertEqual(entry["structural_blocks"], {"publication": 9})
+        for number, passage in enumerate(pack["passages"], 1):
+            source = passage["source"]
+            identity = json.dumps([EDITION, source["fileId"], source["sha256"], "", number, passage["text"]])
+            self.assertEqual(passage["id"], "passage-" + hashlib.sha256(identity.encode()).hexdigest())
+
+    def test_unmarked_linked_invocation_stays_searchable_with_or_without_base(self):
+        for base in ('', '<base href="https://example.org/other">'):
+            with self.subTest(base=bool(base)):
+                self.add_file("html", f'<html><head>{base}</head><body><h2>Contents</h2>'
+                                      '<p><a href="#chapter">Chapter</a></p><p><a href="#body">Invocation</a></p>'
+                                      '<h2 id="chapter">Chapter</h2><p id="body">Text.</p></body></html>'.encode())
+                entry = self.run_compiler()["editions"][0]
+                pack = json.loads((self.root / entry["path"]).read_bytes())
+                self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 5)
+
+    def test_explicit_toc_container_labels_only_its_blocks(self):
+        self.add_file("html", b'<html><head><base href="https://example.org/other"></head><body>'
+                              b'<section role="doc-toc"><h1>Outline</h1><p><a href="#a">Entry</a></p></section>'
+                              b'<h2 id="a">Chapter</h2><p>Text.</p></body></html>')
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]], ["contents", "contents", None, None])
+
+    def test_toc_stops_at_linked_body_heading(self):
+        self.add_file("html", b'<html><body><h1>Contents</h1><p><a href="#chapter">A</a></p>'
+                              b'<h2 id="chapter"><a href="#chapter">A</a></h2><p>Text</p></body></html>')
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 4)
+
+    def test_empty_unknown_and_self_fragments_are_not_contents_evidence(self):
+        for link in ('<a href="#">Empty</a>', '<a href="#unknown">Unknown</a>',
+                     '<a href="#same" id="same">Self</a>'):
+            with self.subTest(link=link):
+                self.add_file("html", f'<html><body><h1>Contents</h1><p>{link}</p><p>Text</p></body></html>'.encode())
+                entry = self.run_compiler()["editions"][0]
+                pack = json.loads((self.root / entry["path"]).read_bytes())
+                self.assertIsNone(pack["passages"][1].get("role"))
+
+    def test_unmarked_epub_toc_continuation_remains_searchable(self):
+        self.cover_fixture(("index.xhtml", '<html><body><h1>Contents</h1><p><a href="#target">Index</a></p><p id="target">Index note</p></body></html>'),
+                           ("continuation.xhtml", '<html><body><p><a href="chapter.xhtml#start">Yoga</a></p></body></html>'),
+                           ("chapter.xhtml", '<html><body><h2 id="start"><a href="#start">Yoga</a></h2><p>Text</p></body></html>'))
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]], [None] * 6)
+
+    def test_retired_ordered_html_component_blocks_partial_edition(self):
+        self.add_file("html", HTML)
+        first = self.data["files"]["file-html"]
+        first["component_order"] = 1
+        self.data["files"]["file-retired"] = {**first, "id": "file-retired", "component_order": 2}
+        self.data["active_file_ids"] = [first["id"]]
+        report = self.run_compiler()
+        self.assertEqual(report["editions"], [])
+        self.assertIn("incomplete", str(report["skipped"][0]["errors"]))
+
+    def test_epub_contents_links_do_not_hide_subsequent_chapter(self):
+        self.cover_fixture(("intro.xhtml", '<html><body><p>Example</p><p>By</p></body></html>'),
+                           ("contents.xhtml", '<html><body><h1>Contents</h1><p><a href="chapter.xhtml#start">Yoga</a></p></body></html>'),
+                           ("chapter.xhtml", '<html><body><h1 id="start">Yoga</h1><p>Om.</p></body></html>'))
+        entry = self.run_compiler()["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p.get("role") for p in pack["passages"]],
+                         ["publication", "publication", None, None, None, None])
+
     def test_non_english_and_corrupt_original_are_not_compiled(self):
         path = self.add_file("html", HTML)
         self.data["editions"][EDITION]["language"] = "Spanish"

@@ -33,6 +33,7 @@ function showPassage(passage, evidence) {
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
+  if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
   if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
     content.push(make('p', 'Original source: ' + passage.source.url, 'meta'), make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
@@ -51,7 +52,9 @@ function showPassage(passage, evidence) {
 }
 
 function renderResults() {
-  const found = searchCorpus(corpus, byId('query').value, { workId: byId('work-filter').value });
+  const found = searchCorpus(corpus, byId('query').value, {
+    workId: byId('work-filter').value, includeStructural: byId('include-structural').checked
+  });
   const results = byId('results');
   results.replaceChildren(make('p', found.concepts.length + ' concepts · ' + found.passages.length + ' passages', 'meta'));
   const addList = (title, entries, action, label) => {
@@ -146,6 +149,11 @@ function showCorpus(validated, status) {
     filter.append(option);
   }
   filter.value = '';
+  byId('include-structural').checked = false;
+  const structuralCount = [...corpus.passages.values()].filter(p => p.role).length;
+  byId('structural-status').textContent = structuralCount
+    ? structuralCount.toLocaleString() + ' publication/contents blocks identified; hidden from study search by default.'
+    : 'No structural blocks labelled. Older packs require recompilation; unclassified text is not verified teaching.';
   filter.disabled = corpus.works.size < 2;
   byId('query').value = '';
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
@@ -158,6 +166,7 @@ function showCorpus(validated, status) {
 }
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 byId('work-filter').addEventListener('change', () => { if (corpus) renderResults(); });
+byId('include-structural').addEventListener('change', () => { if (corpus) renderResults(); });
 byId('library').addEventListener('change', async event => {
   const files = Array.from(event.target.files);
   if (!files.length) return;
