@@ -1,6 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
+import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
@@ -18,6 +19,23 @@ const button = (label, action, className) => {
 let corpus;
 let selection;
 let importController;
+let reviews = new Map();
+let reviewsDirty = false;
+let notebookRequest = 0;
+let hasUnsavedDraft = () => false;
+
+function updateReviewStatus(message = '') {
+  byId('review-status').textContent = reviews.size + ' local associations. ' +
+    (reviewsDirty ? 'Edited in this session; verify your private export before leaving. ' : '') + message;
+}
+
+function confirmReviewReplacement() {
+  return !(reviewsDirty || hasUnsavedDraft()) || window.confirm('Discard the current review notebook or unsaved draft? Save the draft and verify your private export first if you want to keep them.');
+}
+
+window.addEventListener('beforeunload', event => {
+  if (reviewsDirty || hasUnsavedDraft()) { event.preventDefault(); event.returnValue = ''; }
+});
 
 function beginImport() {
   importController?.abort();
@@ -25,10 +43,13 @@ function beginImport() {
   return importController.signal;
 }
 
-function showPassage(passage, evidence, mention) {
+function showPassage(passage, evidence, mention, review, discardDraft = false) {
+  if (!discardDraft && hasUnsavedDraft() && !window.confirm('Discard the unsaved association draft?')) return;
+  hasUnsavedDraft = () => false;
   const work = corpus.works.get(passage.workId);
   const excerpt = make('blockquote');
   if (evidence) excerpt.append(document.createTextNode(evidence.before), make('mark', evidence.quote), document.createTextNode(evidence.after));
+  else if (review) excerpt.append(document.createTextNode(passage.text.slice(0, review.start)), make('mark', review.quote), document.createTextNode(passage.text.slice(review.end)));
   else if (mention) excerpt.append(document.createTextNode(passage.text.slice(0, mention.start)), make('mark', mention.quote), document.createTextNode(passage.text.slice(mention.end)));
   else excerpt.textContent = passage.text;
   const content = [
@@ -36,6 +57,7 @@ function showPassage(passage, evidence, mention) {
     make('p', passage.locator + ' · ' + passage.id + ' · ' + work.language, 'meta'),
     excerpt, make('p', work.sourceType + ' · ' + work.source, 'meta'), make('p', work.rights + ' · ' + work.rightsNotice, 'meta')
   ];
+  if (review) content.unshift(make('p', 'Local user-reviewed association: ' + corpus.concepts.get(review.conceptId).label, 'meta'), make('p', 'User rationale: ' + review.note));
   if (mention) content.unshift(make('p', 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
   if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
@@ -51,8 +73,127 @@ function showPassage(passage, evidence, mention) {
   forward.disabled = !next;
   navigation.append(back, make('span', position + ' / ' + total, 'meta'), forward);
   content.push(navigation);
+  if (corpus.studyVocabulary && isReviewablePassage(passage)) content.push(reviewEditor(passage, review));
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
+}
+
+function reviewEditor(passage, openedReview) {
+  const owner = corpus;
+  const details = make('details', undefined, 'connection');
+  details.open = Boolean(openedReview);
+  const summary = make('summary', 'Review a concept association');
+  const form = make('form', undefined, 'review-form');
+  function field(label, control) {
+    const wrapper = make('label', label);
+    wrapper.append(control);
+    form.append(wrapper);
+  }
+  const concept = make('select');
+  const placeholder = make('option', 'Choose a concept');
+  placeholder.value = '';
+  concept.append(placeholder);
+  for (const entry of owner.concepts.values()) {
+    const option = make('option', entry.label);
+    option.value = entry.id;
+    concept.append(option);
+  }
+  concept.value = openedReview?.conceptId || selection || '';
+  const source = make('textarea');
+  source.readOnly = true;
+  source.rows = 6;
+  source.value = passage.text;
+  const note = make('textarea');
+  note.rows = 3;
+  note.maxLength = 1000;
+  const checked = make('input');
+  checked.type = 'checkbox';
+  const status = make('p', undefined, 'meta');
+  status.setAttribute('role', 'status');
+  let baseline;
+  let activeConcept;
+  let attestedSelection;
+  const snapshot = () => ({ start: source.selectionStart, end: source.selectionEnd,
+    note: note.value, checked: checked.checked });
+  const draftChanged = () => JSON.stringify(snapshot()) !== baseline;
+  checked.addEventListener('change', () => {
+    attestedSelection = checked.checked ? [source.selectionStart, source.selectionEnd] : undefined;
+  });
+  const save = make('button', 'Save local association');
+  save.type = 'submit';
+  const remove = button('Remove saved association', () => {
+    const key = reviewKey(concept.value, passage.id);
+    if (!reviews.has(key) || !window.confirm('Remove this saved local association and discard its current draft?')) return;
+    reviews = new Map(reviews);
+    reviews.delete(key);
+    reviewsDirty = true;
+    updateReviewStatus();
+    if (selection) showConcept(selection, false);
+    showPassage(passage, undefined, undefined, undefined, true);
+  });
+  function loadExisting() {
+    const existing = reviews.get(reviewKey(concept.value, passage.id));
+    note.value = existing?.note || '';
+    checked.checked = false;
+    attestedSelection = undefined;
+    activeConcept = concept.value;
+    const displayOffset = offset => passage.text.slice(0, offset).replace(/\r\n?/g, '\n').length;
+    source.setSelectionRange(existing ? displayOffset(existing.start) : 0, existing ? displayOffset(existing.end) : 0);
+    remove.disabled = !existing;
+    save.textContent = existing ? 'Update local association' : 'Save local association';
+    status.textContent = existing ? 'Saved locally for this concept. Confirm the original again to update.' : '';
+    baseline = JSON.stringify(snapshot());
+  }
+  field('Concept', concept);
+  field('Select the supporting text below (up to 2000 characters)', source);
+  field('Why does this source support the concept?', note);
+  field('I checked this span and its context against the publisher original. ', checked);
+  form.append(save, remove, status);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const previous = reviews;
+    const pending = JSON.stringify(snapshot());
+    save.disabled = true;
+    try {
+      if (checked.checked && (!attestedSelection || attestedSelection[0] !== source.selectionStart || attestedSelection[1] !== source.selectionEnd)) {
+        checked.checked = false;
+        attestedSelection = undefined;
+        throw new Error('Selection changed since confirmation. Check the new span against the original and confirm again.');
+      }
+      const span = sourceSelection(passage.text, source.selectionStart, source.selectionEnd);
+      const draft = { conceptId: concept.value, passageId: passage.id,
+        ...span, note: note.value, checkedOriginal: checked.checked };
+      const record = await makeReview(owner, draft);
+      if (corpus !== owner || !form.isConnected) return;
+      if (reviews !== previous || concept.value !== draft.conceptId || JSON.stringify(snapshot()) !== pending) {
+        throw new Error('Review changed during validation. Save again.');
+      }
+      const key = reviewKey(record.conceptId, record.passageId);
+      if (!reviews.has(key) && reviews.size >= REVIEW_LIMIT) throw new Error('Notebook limit reached. Export before starting another notebook.');
+      const next = new Map(reviews).set(key, record);
+      // Do not allow a notebook that the same application cannot export/reopen.
+      serializeReviewNotebook(next);
+      reviews = next;
+      reviewsDirty = true;
+      updateReviewStatus();
+      showConcept(record.conceptId, false);
+      showPassage(passage, undefined, undefined, record, true);
+    } catch (error) {
+      if (form.isConnected) status.textContent = error.message;
+    } finally { save.disabled = false; }
+  });
+  concept.addEventListener('change', () => {
+    if (draftChanged() && !window.confirm('Discard the unsaved association draft for the previous concept?')) {
+      concept.value = activeConcept;
+      return;
+    }
+    loadExisting();
+  });
+  details.append(summary, make('p', 'Private user assessment, not independent scholarly review. Check the original source before saving; no automatic relationships are created.', 'meta'), form);
+  loadExisting();
+  hasUnsavedDraft = () => form.isConnected && draftChanged();
+  return details;
 }
 
 function renderResults() {
@@ -130,13 +271,29 @@ function showVocabularyConcept(id, focus) {
     more.hidden = shown === mentions.length;
     if (moveFocus) list.children[start]?.firstElementChild?.focus();
   }
+  const mentionHeading = make('h3', 'Source mentions');
   graph.replaceChildren(make('h3', concept.label), make('p', concept.gloss),
     make('p', 'Editorial search gloss · meanings depend on source and tradition.', 'meta'),
     make('p', concept.aliases.join(' · '), 'meta'),
     make('p', 'Unreviewed terminology matches · not a claim about doctrine or a verified relationship.', 'unreviewed'),
-    make('h3', 'Source mentions'),
+    mentionHeading,
     make('p', mentions.length.toLocaleString() + ' matching passages across ' + editions.size + ' editions. Respects the edition and structural filters.', 'meta'),
     status, list, more);
+  const reviewed = [...reviews.values()].filter(record => record.conceptId === id &&
+    (!byId('work-filter').value || corpus.passages.get(record.passageId).workId === byId('work-filter').value));
+  const reviewSection = make('section', undefined, 'connection');
+  reviewSection.append(make('h3', 'Your reviewed associations'), make('p', reviewed.length + ' local user-reviewed passages; not independently verified.', 'meta'));
+  const reviewedList = make('ul');
+  for (const record of reviewed) {
+    const passage = corpus.passages.get(record.passageId);
+    const item = make('li');
+    const open = button(corpus.works.get(passage.workId).title + ' · ' + passage.locator, () => showPassage(passage, undefined, undefined, record));
+    open.append(make('span', record.quote.slice(0, 160) + (record.quote.length > 160 ? '…' : ''), 'result-preview'));
+    item.append(open);
+    reviewedList.append(item);
+  }
+  reviewSection.append(reviewedList);
+  graph.insertBefore(reviewSection, mentionHeading);
   if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
   appendBatch();
   if (focus) byId('explore-title').focus();
@@ -186,7 +343,14 @@ function loadCorpus(input, demo = false) {
 }
 
 function showCorpus(validated, status) {
+  if (!confirmReviewReplacement()) throw new Error('Import cancelled; export the private notebook first.');
   corpus = withStudyVocabulary(validated);
+  notebookRequest++;
+  reviews = new Map();
+  reviewsDirty = false;
+  hasUnsavedDraft = () => false;
+  byId('review-tools').hidden = !corpus.studyVocabulary;
+  updateReviewStatus();
   byId('error').textContent = '';
   byId('status').textContent = status;
   const filter = byId('work-filter');
@@ -218,6 +382,48 @@ function showCorpus(validated, status) {
     byId('graph').replaceChildren(make('p', 'No reviewed concept index has been built for this corpus yet. Search and read the source passages.'));
   }
 }
+byId('export-reviews').addEventListener('click', () => {
+  if (!corpus?.studyVocabulary) return;
+  let blob;
+  try {
+    blob = new Blob([serializeReviewNotebook(reviews)], { type: 'application/json' });
+  } catch (error) {
+    updateReviewStatus('Notebook could not be exported.');
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = make('a');
+  link.href = url;
+  link.download = 'crossleaf-private-reviews.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // A browser download request is not proof that the file was saved.
+  updateReviewStatus('Export requested. Verify the download and store it outside Git.');
+});
+byId('import-reviews').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || !corpus?.studyVocabulary) return;
+  const owner = corpus;
+  const previous = reviews;
+  const request = ++notebookRequest;
+  try {
+    if (file.size > REVIEW_FILE_LIMIT) throw new Error('Review notebook exceeds 10 MiB.');
+    const validated = await readReviewNotebook(owner, JSON.parse(await file.text()));
+    if (corpus !== owner || request !== notebookRequest) return;
+    if (reviews !== previous) { updateReviewStatus('Notebook import cancelled because local reviews changed.'); return; }
+    if (!confirmReviewReplacement()) return;
+    reviews = validated;
+    reviewsDirty = false;
+    hasUnsavedDraft = () => false;
+    updateReviewStatus('Private notebook loaded.');
+    byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
+    if (selection) showConcept(selection, false);
+  } catch (error) {
+    if (corpus === owner && request === notebookRequest) updateReviewStatus('Notebook rejected; previous reviews unchanged.');
+  }
+});
+
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 function refreshFilters() {
   if (!corpus) return;

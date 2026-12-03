@@ -8,3 +8,6 @@ __pycache__/
 *.part
 
 /compiled/
+
+# Explicit private review notebook exports; keep them outside Git.
+crossleaf-private-reviews*.json

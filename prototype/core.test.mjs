@@ -10,6 +10,8 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompil
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
+import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, REVIEW_LIMIT } from './reviews.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -393,4 +395,103 @@ test('editorial glosses and title matches never become source mention evidence',
   assert.equal(searchCorpus(corpus, 'liberation').concepts[0].id, 'vocabulary-moksha');
   assert.equal(searchCorpus(corpus, 'liberation').passages.length, 0);
   assert.deepEqual(vocabularyMentions(corpus, 'vocabulary-moksha').map(m => m.quote), ['Moksha']);
+});
+
+
+test('private associations require an exact selection, original-check attestation and rationale', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const input = { conceptId: 'vocabulary-moksha', passageId: 'accent', start: 0, end: 8,
+    note: 'Synthetic review rationale.', checkedOriginal: true };
+  const review = await makeReview(corpus, input);
+  assert.equal(review.quote, corpus.passages.get('accent').text.slice(0, 8));
+  assert.equal(review.fingerprint.length, 64);
+  assert.deepEqual(corpus.passages.get('accent').conceptIds, []);
+  assert.equal(corpus.relationships.size, 0);
+  for (const change of [{ checkedOriginal: false }, { note: ' ' }, { start: -1 }, { end: 0 },
+    { end: 999 }, { conceptId: 'missing' }, { passageId: 'missing' }, { passageId: 'structural' }]) {
+    await assert.rejects(makeReview(corpus, { ...input, ...change }));
+  }
+});
+
+test('private notebook round-trips and rejects stale source, duplicates and changed evidence atomically', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const review = await makeReview(corpus, { conceptId: 'vocabulary-vairagya', passageId: 'literal',
+    start: 12, end: 22, note: 'Synthetic rationale.', checkedOriginal: true });
+  const notebook = reviewNotebook(new Map([[reviewKey(review.conceptId, review.passageId), review]]));
+  const restored = await readReviewNotebook(corpus, JSON.parse(JSON.stringify(notebook)));
+  assert.deepEqual([...restored.values()], [review]);
+  for (const invalid of [
+    { ...notebook, reviews: [review, review] },
+    { ...notebook, reviews: [{ ...review, quote: 'invented text' }] },
+    { ...notebook, reviews: [{ ...review, checkedOriginal: false }] },
+    { ...notebook, version: 2 }
+  ]) await assert.rejects(readReviewNotebook(corpus, invalid));
+  const changed = withStudyVocabulary(vocabularyFixture());
+  changed.passages.get('literal').text += ' Changed outside the selected span.';
+  await assert.rejects(readReviewNotebook(changed, notebook), /source has changed/);
+  const differentSource = withStudyVocabulary(vocabularyFixture());
+  differentSource.works.get('demo').source = 'Different synthetic source';
+  await assert.rejects(readReviewNotebook(differentSource, notebook), /source has changed/);
+  assert.deepEqual([...restored.values()], [review]);
+});
+
+test('textarea selections preserve repeated quotes and original CRLF offsets', () => {
+  const text = 'Same\r\nSame\rLast';
+  const span = sourceSelection(text, 5, 9);
+  assert.deepEqual(span, { start: 6, end: 10 });
+  assert.equal(text.slice(span.start, span.end), 'Same');
+  assert.deepEqual(sourceSelection(text, 4, 5), { start: 4, end: 6 });
+  assert.throws(() => sourceSelection(text, 0, 0));
+});
+
+
+test('review spans cannot split Unicode surrogate pairs or CRLF line endings', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const passage = corpus.passages.get('accent');
+  passage.text = 'A😀\r\nB';
+  const draft = { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    note: 'Synthetic rationale.', checkedOriginal: true };
+  for (const [start, end] of [[0, 2], [2, 3], [0, 4], [4, 6]]) {
+    await assert.rejects(makeReview(corpus, { ...draft, start, end }), /splits/);
+  }
+  const review = await makeReview(corpus, { ...draft, start: 1, end: 5 });
+  assert.equal(review.quote, '😀\r\n');
+  passage.structure = { kind: 'contents' };
+  await assert.rejects(makeReview(corpus, { ...draft, start: 1, end: 5 }), /contents/);
+});
+
+test('restoring a notebook detects changed vocabulary meaning and heading context', async () => {
+  function library() {
+    const source = vocabularyFixture();
+    const passage = source.passages.get('accent');
+    source.passages.set('heading', { id: 'heading', workId: 'second', locator: 'heading',
+      text: 'Synthetic heading', conceptIds: [], structure: { headingLevel: 1 } });
+    passage.structure = { headings: ['heading'], kind: 'verse' };
+    return withStudyVocabulary(source);
+  }
+  const corpus = library();
+  const review = await makeReview(corpus, { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    start: 0, end: 8, note: 'Synthetic rationale.', checkedOriginal: true });
+  const notebook = reviewNotebook(new Map([[reviewKey(review.conceptId, review.passageId), review]]));
+  assert.equal((await readReviewNotebook(library(), notebook)).size, 1);
+  for (const change of [
+    c => { c.concepts.get('vocabulary-moksha').gloss = 'Different meaning'; },
+    c => { c.passages.get('heading').text = 'Different heading'; },
+    c => { c.passages.get('accent').structure.kind = 'editorial'; }
+  ]) {
+    const changed = library();
+    change(changed);
+    await assert.rejects(readReviewNotebook(changed, notebook), /source has changed/);
+  }
+});
+
+
+test('notebook export and restored notebook enforce the same record and byte limits', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const review = await makeReview(corpus, { conceptId: 'vocabulary-moksha', passageId: 'accent',
+    start: 0, end: 8, note: 'Synthetic rationale.', checkedOriginal: true });
+  const reviews = new Map([[reviewKey(review.conceptId, review.passageId), review]]);
+  assert.deepEqual([...(await readReviewNotebook(corpus, JSON.parse(serializeReviewNotebook(reviews)))).values()], [review]);
+  assert.throws(() => serializeReviewNotebook(new Map(Array.from({ length: REVIEW_LIMIT + 1 }, (_, index) => [index, review]))), /limit/);
+  assert.throws(() => serializeReviewNotebook(new Map([[0, { ...review, note: 'x'.repeat(10 * 1024 * 1024) }]])), /10 MiB/);
 });
