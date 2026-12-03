@@ -83,6 +83,59 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(pack["passages"][0]["source"]["member"], "OPS/b.xhtml")
         self.assertEqual(pack["works"][0]["rightsNotice"].count("Publisher notice"), 1)
 
+    def cover_fixture(self, first, second=None, *, guide_cover=None):
+        source = self.root / "cover-fixture.epub"
+        chapters = [first, second or ("chapter.xhtml", "<html><body><p>Actual chapter.</p></body></html>")]
+        with ZipFile(source, "w") as archive:
+            archive.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+            manifest = "".join(f'<item id="c{i}" href="{name}" media-type="application/xhtml+xml"/>' for i, (name, _) in enumerate(chapters))
+            spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(chapters)))
+            guide = f'<guide><reference type="cover" href="{guide_cover}"/></guide>' if guide_cover else ""
+            archive.writestr("OPS/book.opf", f"<package><manifest>{manifest}</manifest><spine>{spine}</spine>{guide}</package>")
+            for name, markup in chapters:
+                archive.writestr("OPS/" + name, markup)
+        return self.add_file("epub", source.read_bytes())
+
+    def test_image_only_cover_is_reported_without_fallback(self):
+        for name in ("titlepage.xhtml", "Book-cover.xhtml", "front.xhtml"):
+            with self.subTest(name=name):
+                self.cover_fixture((name, '<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg"><title>Front cover</title><desc>Cover illustration</desc><image href="cover.jpg"/></svg></body></html>'),
+                                   guide_cover=name if name == "front.xhtml" else None)
+                self.add_file("html", HTML)
+                report = self.run_compiler()
+                entry = report["editions"][0]
+                self.assertEqual(entry["files"], ["file-epub"])
+                self.assertEqual(entry["image_only_covers"], [{"file": "file-epub", "member": "OPS/" + name}])
+                self.assertEqual(entry["passages"], 1)
+                self.assertEqual(entry["fallback_errors"], [])
+
+    def test_empty_or_image_only_chapters_still_fail(self):
+        image = '<html><body><img src="page.jpg"/></body></html>'
+        empty = "<html><body></body></html>"
+        chapter = ("chapter.xhtml", "<html><body><p>Actual chapter.</p></body></html>")
+        for first, second in [
+            (("chapter1.xhtml", image), chapter),
+            (("titlepage.xhtml", empty), chapter),
+            (("titlepage.xhtml", '<html><body><img hidden="hidden" src="cover.gif"/></body></html>'), chapter),
+            (("titlepage.xhtml", '<html><body><div hidden=""><img src="cover.gif"/></div></body></html>'), chapter),
+            (("titlepage.xhtml", '<html><body><svg xmlns="http://www.w3.org/2000/svg"><image href="cover.jpg"/><text>Visible words</text></svg></body></html>'), chapter),
+            (("titlepage.xhtml", '<html><body><svg xmlns="http://www.w3.org/2000/svg"><title>Cover</title>Visible words<image href="cover.jpg"/></svg></body></html>'), chapter),
+            (chapter, ("Book-cover.xhtml", image)),
+            (("titlepage.xhtml", image), ("chapter.xhtml", empty)),
+        ]:
+            with self.subTest(first=first[0], second=second[0]):
+                self.cover_fixture(first, second)
+                self.add_file("html", HTML)
+                entry = self.run_compiler()["editions"][0]
+                self.assertEqual(entry["files"], ["file-html"])
+                self.assertTrue(entry["fallback_errors"])
+                self.assertEqual(entry["image_only_covers"], [])
+
+    def test_cover_alone_is_not_a_compiled_book(self):
+        self.cover_fixture(("titlepage.xhtml", '<html><body><img src="cover.jpg"/></body></html>'),
+                           ("Book-cover.xhtml", '<html><body><img src="cover2.jpg"/></body></html>'))
+        self.assertEqual(self.run_compiler()["editions"], [])
+
     def test_bad_epub_falls_back_to_verified_html(self):
         self.add_file("epub", b"not a zip")
         self.add_file("html", HTML)
