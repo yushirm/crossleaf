@@ -213,7 +213,28 @@ def verified_original(root, file):
     return path
 
 
-def compile_edition(root, work, edition, files):
+def pdf_documents(path):
+    """Read the PDF text layer, with physical page locators; never perform OCR."""
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError as error:
+        raise ValueError("PDF fallback requires requirements-pdf.txt") from error
+    try:
+        with path.open("rb") as stream:
+            reader = PdfReader(stream)
+            if reader.is_encrypted:
+                raise ValueError("Encrypted PDF is not supported")
+            for number, page in enumerate(reader.pages, 1):
+                text = " ".join(page.extract_text().split())
+                if not text:
+                    raise ValueError(f"No readable text on PDF page {number}; review or OCR required")
+                yield number, [text]
+    except PdfReadError as error:
+        raise ValueError("PDF text extraction failed") from error
+
+
+def compile_edition(root, work, edition, files, *, pdf_fallback=False):
     """Use one representation per edition; never merge alternate formats."""
     if not re.fullmatch(r"edition-[0-9a-f]{24}", edition["id"]):
         raise ValueError("Invalid edition ID")
@@ -229,6 +250,8 @@ def compile_edition(root, work, edition, files):
             orders = [file["component_order"] for file in html]
             if len(set(orders)) == len(orders):
                 candidates.append(sorted(html, key=lambda file: file["component_order"]))
+    if pdf_fallback:
+        candidates.extend([file] for file in files if file['format'] == 'pdf')
     errors = []
     for group in candidates:
         try:
@@ -239,13 +262,21 @@ def compile_edition(root, work, edition, files):
                 if file.get("status") not in {"downloaded", "duplicate"}:
                     raise ValueError("Representation has an incomplete file")
                 path = verified_original(root, file)
-                docs = epub_documents(path) if file["format"] == "epub" else [("", html_blocks(path.read_bytes()))]
+                if file["format"] == "epub":
+                    docs = epub_documents(path)
+                elif file["format"] == "pdf":
+                    docs = pdf_documents(path)
+                else:
+                    docs = [("", html_blocks(path.read_bytes()))]
                 count = 0
                 for member, blocks in docs:
                     if member and not blocks:
                         image_covers.append({"file": file["id"], "member": member})
                     for number, text in enumerate(blocks, 1):
-                        locator = (member + " / " if member else "") + f"block {number}"
+                        pdf_page = member if file["format"] == "pdf" else None
+                        locator = f"PDF page {pdf_page}" if pdf_page else (
+                            (member + " / " if member else "") + f"block {number}"
+                        )
                         if file.get("component_title"):
                             locator = file["component_title"] + " / " + locator
                         identity = json.dumps([edition["id"], file["id"], file["sha256"], member, number, text])
@@ -255,7 +286,9 @@ def compile_edition(root, work, edition, files):
                             "conceptIds": [],
                             "source": {"url": file.get("resolved_url") or file["download_url"],
                                        "fileId": file["id"], "sha256": file["sha256"],
-                                       "member": member or None, "block": number},
+                                       "member": member if file["format"] == "epub" else None,
+                                       "block": number,
+                                       **({"page": pdf_page} if pdf_page else {})},
                         })
                         count += 1
                 if not count:
@@ -286,7 +319,7 @@ def compile_edition(root, work, edition, files):
     return None, [], errors, []
 
 
-def compile_library(root):
+def compile_library(root, *, pdf_fallback=False):
     root = root.resolve()
     if not (root / CATALOGUE_PATH).is_file():
         raise ValueError("Local acquisition catalogue missing")
@@ -310,7 +343,9 @@ def compile_library(root):
             if edition["rights"].get("local_access") != "publisher_offers_free_access":
                 report["skipped"].append({"edition": edition["id"], "title": edition["title"], "reason": "local access not documented"})
                 continue
-            pack, selected, errors, image_covers = compile_edition(root, data["works"][edition["work_id"]], edition, files)
+            pack, selected, errors, image_covers = compile_edition(
+                root, data["works"][edition["work_id"]], edition, files, pdf_fallback=pdf_fallback
+            )
             if pack is None:
                 report["skipped"].append({"edition": edition["id"], "title": edition["title"],
                                           "reason": "no supported complete representation",
@@ -383,12 +418,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--inspect-skipped-html", action="store_true", help="print structural diagnostics without source text")
+    parser.add_argument("--pdf-fallback", action="store_true", help="allow PDF text extraction after EPUB and HTML fail")
     args = parser.parse_args()
     try:
         if args.inspect_skipped_html:
             print(json.dumps(inspect_skipped_html(args.root), ensure_ascii=True, indent=2))
             return 0
-        report = compile_library(args.root)
+        if args.pdf_fallback:
+            try:
+                import pypdf
+            except ImportError:
+                parser.error("Install the optional PDF extractor: python -m pip install -r requirements-pdf.txt")
+        report = compile_library(args.root, pdf_fallback=args.pdf_fallback)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Compilation failed: {error}\n")
     print(f"Compiled {len(report['editions'])} English editions, "

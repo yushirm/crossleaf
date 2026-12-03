@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -38,9 +39,9 @@ class CompilerTests(unittest.TestCase):
         self.data["files"][file["id"]] = file
         return path
 
-    def run_compiler(self):
+    def run_compiler(self, **options):
         write_json(self.root / "catalogue/sivananda.json", self.data)
-        return compile_library(self.root)
+        return compile_library(self.root, **options)
 
     def test_html_is_private_reproducible_and_source_bound(self):
         original = self.add_file("html", HTML)
@@ -181,6 +182,55 @@ class CompilerTests(unittest.TestCase):
         self.cover_fixture(("titlepage.xhtml", '<html><body><img src="cover.jpg"/></body></html>'),
                            ("Book-cover.xhtml", '<html><body><img src="cover2.jpg"/></body></html>'))
         self.assertEqual(self.run_compiler()["editions"], [])
+
+    def add_pdf(self, texts):
+        # Synthetic PDF text streams, with a real cross-reference table.
+        objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        pages = []
+        for text in texts:
+            page_id = len(objects) + 1
+            pages.append(f"{page_id} 0 R")
+            objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {page_id + 1} 0 R >>".encode())
+            stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+            objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+        objects[1] = f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(pages)}] >>".encode()
+        pdf = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for number, obj in enumerate(objects, 1):
+            offsets.append(len(pdf))
+            pdf.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
+        xref = len(pdf)
+        pdf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
+        for offset in offsets[1:]:
+            pdf.extend(f"{offset:010d} 00000 n \n".encode())
+        pdf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+        return self.add_file("pdf", bytes(pdf))
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_fallback_preserves_physical_pages(self):
+        self.add_pdf(["First synthetic page.", "Second synthetic page."])
+        self.add_file("html", b"<html><body><main></main></body></html>")
+        self.assertEqual(self.run_compiler()["editions"], [])
+        report = self.run_compiler(pdf_fallback=True)
+        entry = report["editions"][0]
+        self.assertEqual(entry["files"], ["file-pdf"])
+        self.assertTrue(entry["fallback_errors"])
+        self.assertEqual(entry["image_only_covers"], [])
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual([p["text"] for p in pack["passages"]], ["First synthetic page.", "Second synthetic page."])
+        self.assertEqual([p["locator"] for p in pack["passages"]], ["PDF page 1", "PDF page 2"])
+        self.assertEqual([p["source"]["page"] for p in pack["passages"]], [1, 2])
+        self.assertTrue(all(p["source"]["member"] is None for p in pack["passages"]))
+        self.assertEqual(pack["works"][0]["rights"], "local")
+        self.add_file("html", HTML)
+        self.assertEqual(self.run_compiler(pdf_fallback=True)["editions"][0]["files"], ["file-html"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_empty_page_rejects_incomplete_representation(self):
+        self.add_pdf(["First synthetic page.", ""])
+        report = self.run_compiler(pdf_fallback=True)
+        self.assertEqual(report["editions"], [])
+        self.assertIn("PDF page 2", report["skipped"][0]["errors"][0]["error"])
 
     def test_bad_epub_falls_back_to_verified_html(self):
         self.add_file("epub", b"not a zip")
