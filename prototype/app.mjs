@@ -1,6 +1,7 @@
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
+import { atlasOverview, editionEvidence, atlasLayout } from './atlas.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -18,6 +19,7 @@ const button = (label, action, className) => {
 };
 let corpus;
 let selection;
+let atlasOpen = false;
 let importController;
 let reviews = new Map();
 let reviewsDirty = false;
@@ -152,7 +154,8 @@ function reviewEditor(passage, openedReview) {
     reviews.delete(key);
     reviewsDirty = true;
     updateReviewStatus();
-    if (selection) showConcept(selection, false);
+    if (atlasOpen) showAtlas(false);
+    else if (selection) showConcept(selection, false);
     showPassage(passage, undefined, undefined, undefined, true);
   });
   function loadExisting() {
@@ -273,6 +276,90 @@ function renderResults() {
   addList('Text search', found.passages, p => showPassage(p), p => corpus.works.get(p.workId).title + ' · ' + p.locator, true);
 }
 
+function chooseEdition(workId, conceptId) {
+  byId('work-filter').value = workId;
+  renderResults();
+  showConcept(conceptId);
+}
+
+function editionEvidenceSection(id) {
+  const section = make('details', undefined, 'connection edition-evidence');
+  section.append(make('summary', 'Compare editions'));
+  const rows = editionEvidence(corpus, reviews, id, { includeStructural: byId('include-structural').checked });
+  section.append(make('p', 'Across the open library, regardless of the active edition filter. Counts are not measures of doctrinal importance.', 'meta'));
+  const all = button('Explore all editions', () => chooseEdition('', id));
+  section.append(all);
+  if (!rows.length) {
+    section.append(make('p', 'No mentions or local review records in this library.', 'meta'));
+    return section;
+  }
+  const list = make('ul');
+  for (const row of rows) {
+    const item = make('li');
+    const open = button(row.work.title + ' · ' + row.work.edition + ' · ' + row.work.id.slice(-8), () => chooseEdition(row.work.id, id));
+    open.append(make('span', row.mentions + ' literal matches · ' + row.associations +
+      ' local associations · ' + row.relationships + ' local relationships', 'result-preview'));
+    if (byId('work-filter').value === row.work.id) open.setAttribute('aria-current', 'true');
+    item.append(open);
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
+function showAtlas(focus = true) {
+  if (!corpus?.studyVocabulary) return;
+  atlasOpen = true;
+  selection = undefined;
+  const graph = byId('graph');
+  const overview = atlasOverview(corpus, reviews, { workId: byId('work-filter').value });
+  const layout = atlasLayout(overview.concepts);
+  const positions = new Map(layout.nodes.map(node => [node.id, node]));
+  const canvas = make('div', undefined, 'atlas-canvas');
+  canvas.style.aspectRatio = layout.width + ' / ' + layout.height;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + layout.width + ' ' + layout.height);
+  svg.setAttribute('aria-hidden', 'true');
+  for (const pair of overview.pairs) {
+    const from = positions.get(pair.from), to = positions.get(pair.to);
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    // Lines are a visual index of saved connections, not a semantic layout.
+    const inward = node => node.x < layout.width / 2 ? node.x + 108 : node.x - 108;
+    path.setAttribute('d', 'M ' + inward(from) + ' ' + from.y +
+      ' C 340 ' + from.y + ', 340 ' + to.y + ', ' + inward(to) + ' ' + to.y);
+    svg.append(path);
+  }
+  canvas.append(svg);
+  for (const concept of overview.concepts) {
+    const node = positions.get(concept.id);
+    const open = button(concept.label, () => showConcept(concept.id), 'atlas-node');
+    open.style.left = (100 * node.x / layout.width) + '%';
+    open.style.top = (100 * node.y / layout.height) + '%';
+    open.append(make('span', overview.associations.get(concept.id) + ' local associations', 'atlas-node-meta'));
+    canvas.append(open);
+  }
+  graph.replaceChildren(make('h3', 'Vocabulary atlas'),
+    make('p', 'Choose any concept to explore its source passages. Positions are an editorial catalogue, not a philosophical hierarchy.', 'meta'),
+    make('p', 'Lines show only saved private relationship records in the active edition filter. Direction and evidence are listed below.', 'unreviewed'),
+    canvas, make('h3', 'Saved directional connections'));
+  if (!overview.pairs.length) graph.append(make('p', 'No local relationships yet. The vocabulary remains fully explorable.', 'meta'));
+  for (const pair of overview.pairs) {
+    const group = make('details', undefined, 'connection');
+    const from = corpus.concepts.get(pair.from), to = corpus.concepts.get(pair.to);
+    group.append(make('summary', from.label + ' → ' + to.label + ' · ' + pair.records.length + ' records'));
+    for (const record of pair.records) {
+      const passage = corpus.passages.get(record.passageId);
+      const entry = make('div', undefined, 'connection');
+      entry.append(make('p', record.relationshipLabel),
+        make('p', corpus.works.get(passage.workId).title + ' · ' + passage.locator, 'meta'),
+        button('Inspect source evidence', () => showPassage(passage, undefined, undefined, record)));
+      group.append(entry);
+    }
+    graph.append(group);
+  }
+  if (focus) byId('explore-title').focus();
+}
+
 function showVocabularyConcept(id, focus) {
   const concept = corpus.concepts.get(id);
   const mentions = vocabularyMentions(corpus, id, {
@@ -330,6 +417,7 @@ function showVocabularyConcept(id, focus) {
   reviewSection.append(reviewedList);
   graph.insertBefore(reviewSection, mentionHeading);
   graph.insertBefore(privateRelationshipSection(id), reviewSection);
+  graph.insertBefore(editionEvidenceSection(id), mentionHeading);
   if (!mentions.length) graph.append(make('p', 'No literal matches in the selected material. Other expressions or translations may still discuss this concept.'));
   appendBatch();
   if (focus) byId('explore-title').focus();
@@ -381,6 +469,7 @@ function privateRelationshipSection(id) {
 }
 
 function showConcept(id, focus = true) {
+  atlasOpen = false;
   selection = id;
   if (corpus.studyVocabulary) return showVocabularyConcept(id, focus);
   const { concept, incoming, outgoing, passages } = conceptContext(corpus, id);
@@ -417,6 +506,8 @@ function showCorpus(validated, status) {
   reviewsDirty = false;
   hasUnsavedDraft = () => false;
   byId('review-tools').hidden = !corpus.studyVocabulary;
+  byId('open-atlas').hidden = !corpus.studyVocabulary;
+  atlasOpen = false;
   updateReviewStatus();
   byId('error').textContent = '';
   byId('status').textContent = status;
@@ -440,9 +531,8 @@ function showCorpus(validated, status) {
   byId('passage').replaceChildren(make('p', 'Select a passage or inspect a relationship.'));
   renderResults();
   if (corpus.studyVocabulary) {
-    // A source-only import should not scan an arbitrary concept before the reader chooses one.
-    selection = undefined;
-    byId('graph').replaceChildren(make('p', 'Choose a study vocabulary entry to discover matching source passages. Text search results are separate; a term match is not a reviewed association.'));
+    // Overview uses review records only; no full-corpus terminology scan on import.
+    showAtlas(false);
   } else if (corpus.concepts.size) showConcept(corpus.concepts.has(selection) ? selection : corpus.concepts.keys().next().value, false);
   else {
     selection = undefined;
@@ -485,17 +575,20 @@ byId('import-reviews').addEventListener('change', async event => {
     hasUnsavedDraft = () => false;
     updateReviewStatus('Private notebook loaded.');
     byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
-    if (selection) showConcept(selection, false);
+    if (atlasOpen) showAtlas(false);
+    else if (selection) showConcept(selection, false);
   } catch (error) {
     if (corpus === owner && request === notebookRequest) updateReviewStatus('Notebook rejected; previous reviews unchanged.');
   }
 });
 
+byId('open-atlas').addEventListener('click', () => showAtlas());
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 function refreshFilters() {
   if (!corpus) return;
   renderResults();
-  if (corpus.studyVocabulary && selection) showConcept(selection, false);
+  if (atlasOpen) showAtlas(false);
+  else if (corpus.studyVocabulary && selection) showConcept(selection, false);
 }
 byId('work-filter').addEventListener('change', refreshFilters);
 byId('include-structural').addEventListener('change', refreshFilters);

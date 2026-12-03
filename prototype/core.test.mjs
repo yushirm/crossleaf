@@ -12,6 +12,8 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
 import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT } from './reviews.mjs';
 
+import { atlasOverview, editionEvidence, atlasLayout } from './atlas.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -597,4 +599,42 @@ test('private graph groups repeated neighbours without collapsing evidence or re
   assert.deepEqual(relationshipNeighbours(incoming), [{ from: targetConceptId, to: conceptId, evidenceCount: 1 }]);
   assert.equal(reviews.size, 4);
   assert.equal(relationshipNeighbours(reviewedConnections(corpus, reviews, conceptId, { workId: 'second' }).outgoing)[0].evidenceCount, 1);
+});
+
+
+test('atlas has all vocabulary entries, including isolated concepts, with no implied edges', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const overview = atlasOverview(corpus, new Map());
+  assert.equal(overview.concepts.length, 14);
+  assert.equal(overview.pairs.length, 0);
+  assert.equal(overview.associations.get('vocabulary-moksha'), 0);
+  const layout = atlasLayout(overview.concepts);
+  assert.equal(new Set(layout.nodes.map(n => n.id)).size, 14);
+  assert.equal(new Set(layout.nodes.map(n => n.x + ',' + n.y)).size, 14);
+  for (const n of layout.nodes) assert(n.x > 0 && n.x < layout.width && n.y > 0 && n.y < layout.height);
+});
+
+test('edition comparison separates literal mentions, associations and directional records', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const conceptId = 'vocabulary-karma-yoga';
+  const targetConceptId = 'vocabulary-vairagya';
+  const draft = { conceptId, passageId: 'literal', start: 0, end: 5, note: 'Synthetic rationale.', checkedOriginal: true };
+  const records = await Promise.all([
+    makeReview(corpus, { ...draft, passageId: 'metadata' }),
+    makeReview(corpus, { ...draft, targetConceptId, relationshipLabel: 'Synthetic relationship' }),
+    makeReview(corpus, { ...draft, conceptId: targetConceptId, targetConceptId: conceptId, relationshipLabel: 'Synthetic reverse', passageId: 'accent' })
+  ]);
+  const reviews = new Map(records.map(row => [reviewKey(row.conceptId, row.passageId, row.targetConceptId), row]));
+  const overview = atlasOverview(corpus, reviews);
+  assert.equal(overview.associations.get(conceptId), 1);
+  assert.equal(overview.pairs.length, 2);
+  assert.equal(overview.pairs[0].records[0], records[1]);
+  assert.equal(atlasOverview(corpus, reviews, { workId: 'second' }).pairs[0].from, targetConceptId);
+  const rows = editionEvidence(corpus, reviews, conceptId);
+  assert.deepEqual(rows.map(row => [row.work.id, row.mentions, row.associations, row.relationships]), [
+    ['second', 2, 1, 1], ['demo', 1, 0, 1]
+  ]);
+  assert.equal(editionEvidence(corpus, reviews, conceptId, { includeStructural: true }).find(row => row.work.id === 'demo').mentions, 2);
+  assert.equal(corpus.relationships.size, 0);
+  assert.equal(editionEvidence(corpus, new Map(), 'vocabulary-abhyasa').length, 0);
 });
