@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -183,28 +184,50 @@ class CompilerTests(unittest.TestCase):
                            ("Book-cover.xhtml", '<html><body><img src="cover2.jpg"/></body></html>'))
         self.assertEqual(self.run_compiler()["editions"], [])
 
-    def add_pdf(self, texts):
-        # Synthetic PDF text streams, with a real cross-reference table.
-        objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
-        pages = []
-        for text in texts:
-            page_id = len(objects) + 1
-            pages.append(f"{page_id} 0 R")
-            objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {page_id + 1} 0 R >>".encode())
-            stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
-            objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
-        objects[1] = f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(pages)}] >>".encode()
-        pdf = bytearray(b"%PDF-1.4\n")
-        offsets = [0]
-        for number, obj in enumerate(objects, 1):
-            offsets.append(len(pdf))
-            pdf.extend(f"{number} 0 obj\n".encode() + obj + b"\nendobj\n")
-        xref = len(pdf)
-        pdf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
-        for offset in offsets[1:]:
-            pdf.extend(f"{offset:010d} 00000 n \n".encode())
-        pdf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
-        return self.add_file("pdf", bytes(pdf))
+    def add_pdf(self, texts, *, scanned_page=None, unsupported_filter=False):
+        from pypdf import PdfWriter
+        from pypdf.generic import (
+            DecodedStreamObject, DictionaryObject, NameObject, NumberObject, TextStringObject,
+        )
+
+        writer = PdfWriter()
+        for number, text in enumerate(texts, 1):
+            page = writer.add_blank_page(width=612, height=792)
+            font = DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })
+            resources = DictionaryObject({
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            })
+            encoded = BytesIO()
+            TextStringObject(text).write_to_stream(encoded)
+            content = b"BT /F1 12 Tf 72 30 Td " + encoded.getvalue() + b" Tj ET"
+            if number == scanned_page:
+                image = DecodedStreamObject()
+                image.set_data(b"\x00")
+                image.update({
+                    NameObject("/Type"): NameObject("/XObject"),
+                    NameObject("/Subtype"): NameObject("/Image"),
+                    NameObject("/Width"): NumberObject(1),
+                    NameObject("/Height"): NumberObject(1),
+                    NameObject("/ColorSpace"): NameObject("/DeviceGray"),
+                    NameObject("/BitsPerComponent"): NumberObject(8),
+                })
+                resources[NameObject("/XObject")] = DictionaryObject({
+                    NameObject("/Scan"): writer._add_object(image),
+                })
+                content = b"q 612 0 0 700 0 60 cm /Scan Do Q\n" + content
+            stream = DecodedStreamObject()
+            stream.set_data(content)
+            if unsupported_filter:
+                stream[NameObject("/Filter")] = NameObject("/UnsupportedFilter")
+            page[NameObject("/Resources")] = resources
+            page[NameObject("/Contents")] = writer._add_object(stream)
+        output = BytesIO()
+        writer.write(output)
+        return self.add_file("pdf", output.getvalue())
 
     @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
     def test_pdf_fallback_preserves_physical_pages(self):
@@ -231,6 +254,35 @@ class CompilerTests(unittest.TestCase):
         report = self.run_compiler(pdf_fallback=True)
         self.assertEqual(report["editions"], [])
         self.assertIn("PDF page 2", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_page_number_alone_rejects_scanned_body(self):
+        for footer in ("2", "Page 2", "- 2 -"):
+            with self.subTest(footer=footer):
+                self.add_pdf(["First synthetic page.", footer], scanned_page=2)
+                report = self.run_compiler(pdf_fallback=True)
+                self.assertEqual(report["editions"], [])
+                self.assertIn("PDF page 2", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_unsupported_pdf_filter_does_not_stop_later_editions(self):
+        self.add_pdf(["Unsupported stream."], unsupported_filter=True)
+        later = "edition-" + "b" * 24
+        self.data["editions"][later] = dict(self.data["editions"][EDITION], id=later)
+        self.add_file("html", HTML)
+        self.data["files"]["file-html"]["edition_id"] = later
+        report = self.run_compiler(pdf_fallback=True)
+        self.assertEqual([item["edition"] for item in report["editions"]], [later])
+        self.assertEqual(report["skipped"][0]["edition"], EDITION)
+        self.assertIn("NotImplementedError", report["skipped"][0]["errors"][0]["error"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "optional PDF dependency not installed")
+    def test_pdf_fixture_preserves_literal_backslash_and_parentheses(self):
+        sample = r"Literal \n and (parentheses)."
+        self.add_pdf([sample])
+        entry = self.run_compiler(pdf_fallback=True)["editions"][0]
+        pack = json.loads((self.root / entry["path"]).read_bytes())
+        self.assertEqual(pack["passages"][0]["text"], sample)
 
     def test_bad_epub_falls_back_to_verified_html(self):
         self.add_file("epub", b"not a zip")

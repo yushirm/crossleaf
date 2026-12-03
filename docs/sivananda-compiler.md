@@ -24,7 +24,7 @@ py -m pip install -r requirements-pdf.txt
 py scripts/compile_sivananda.py --pdf-fallback
 ```
 
-PDF extraction retains one normalized passage per physical PDF page and its source hash. It does not reconstruct printed page numbers, verse boundaries, columns or reading order. Empty text pages reject that representation rather than silently omitting possible scanned content. Inspect the actual books before relying on the output. The default command remains dependency-free; EPUB and HTML retain priority. No external service or OCR is used.
+PDF extraction retains one normalized passage per physical PDF page and its source hash. It does not reconstruct printed page numbers, verse boundaries, columns or reading order. Empty pages and pages containing only a numeric page label reject that representation rather than silently omitting possible scanned content. This conservative check also rejects a genuinely numeric-only page; it is not a general scan detector. Unsupported PDF stream filters are reported as representation failures, and compilation continues with other candidates or editions. Inspect the actual books before relying on the output. The default command remains dependency-free; EPUB and HTML retain priority. No external service or OCR is used.
 
 ## Limits and quality gates
 

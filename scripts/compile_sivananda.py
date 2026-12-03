@@ -227,11 +227,12 @@ def pdf_documents(path):
                 raise ValueError("Encrypted PDF is not supported")
             for number, page in enumerate(reader.pages, 1):
                 text = " ".join(page.extract_text().split())
-                if not text:
-                    raise ValueError(f"No readable text on PDF page {number}; review or OCR required")
+                if not text or re.fullmatch(r"(?:page\s+)?[-–—(\[]*\s*\d+\s*[-–—)\]]*", text, re.I):
+                    # A selectable page number alone cannot establish readable body text.
+                    raise ValueError(f"No readable body text on PDF page {number}; review or OCR required")
                 yield number, [text]
-    except PdfReadError as error:
-        raise ValueError("PDF text extraction failed") from error
+    except (PdfReadError, NotImplementedError) as error:
+        raise ValueError("PDF text extraction failed: " + type(error).__name__) from error
 
 
 def compile_edition(root, work, edition, files, *, pdf_fallback=False):
