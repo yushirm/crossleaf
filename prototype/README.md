@@ -10,9 +10,9 @@ From the repository root, with Python 3:
 python -m http.server 8000 --bind 127.0.0.1 --directory prototype
 ```
 
-Open http://127.0.0.1:8000. To search the acquired library, choose **Open compiled library folder** and select the sibling crossleaf-data directory once. The browser reads the current compilation report, acquisition catalogue and only the listed, hash-verified reader packs. It checks current local-access eligibility and source references before replacing the current corpus. Retired packs and originals are not opened. Filter passages by edition and navigate adjacent passages within the same edition. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
+Open http://127.0.0.1:8000. To search the acquired library, choose **Open compiled library folder** and select the sibling crossleaf-data directory once. The browser reads the current compilation report, acquisition catalogue and only the listed, hash-verified reader packs. It checks current local-access eligibility and source references before replacing the current corpus. Retired packs and originals are not opened. Selecting either picker again cancels the previous folder import before further reads; an already-started file read or hash may finish. Filter passages by edition and navigate adjacent passages within the same edition. Search for vairagya, select the concept, inspect the incoming relationship and read the highlighted evidence. Select karma yoga to see a clearly labelled unreviewed inference. Import a local version-1 JSON file using the file picker. A failed import leaves the previous corpus intact; importing the same file replaces it rather than duplicating entries.
 
-Run checks with Node 22+:
+Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
 ```sh
 node --test prototype/core.test.mjs

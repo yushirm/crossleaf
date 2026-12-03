@@ -72,7 +72,8 @@ export function adjacentPassages(corpus, passageId) {
 
 // Read only the current report, catalogue and referenced packs. Never read originals,
 // retired packs or arbitrary paths supplied by the report.
-export async function loadCompiledLibrary(files) {
+export async function loadCompiledLibrary(files, { signal } = {}) {
+  signal?.throwIfAborted();
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const byPath = new Map();
   for (const file of files) {
@@ -85,8 +86,11 @@ export async function loadCompiledLibrary(files) {
   const root = reports[0].split('/')[0];
   const maxFileBytes = 10 * 1024 * 1024;
   const readBytes = async file => {
+    signal?.throwIfAborted();
     require(file && file.size <= maxFileBytes, 'Missing or oversized library metadata or pack');
-    return new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    signal?.throwIfAborted();
+    return bytes;
   };
   const parse = bytes => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   const report = parse(await readBytes(byPath.get(reports[0])));
@@ -98,11 +102,18 @@ export async function loadCompiledLibrary(files) {
   const seen = new Set();
   let totalBytes = 0;
   for (const entry of report.editions) {
+    signal?.throwIfAborted();
     require(/^edition-[0-9a-f]{24}$/.test(entry.edition) && /^[0-9a-f]{64}$/.test(entry.sha256), 'Invalid report edition or hash');
     require(!seen.has(entry.edition), 'Duplicate edition in compilation report');
     seen.add(entry.edition);
     const edition = catalogue.editions[entry.edition];
     require(edition?.language?.toLowerCase() === 'english' && edition.rights?.local_access === 'publisher_offers_free_access', 'Edition no longer eligible for local access; recompile');
+    require(Array.isArray(entry.files) && entry.files.length && new Set(entry.files).size === entry.files.length, 'Invalid report source files');
+    const selected = new Set(entry.files);
+    for (const id of selected) {
+      const original = catalogue.files[id];
+      require(active.has(id) && original?.edition_id === entry.edition && ['downloaded', 'duplicate'].includes(original.status), 'Source file no longer eligible; recompile');
+    }
     const expectedPath = 'compiled/sivananda/' + entry.edition + '-' + entry.sha256 + '.json';
     require(entry.path === expectedPath, 'Unexpected compiled pack path');
     const file = byPath.get(root + '/' + expectedPath);
@@ -112,19 +123,14 @@ export async function loadCompiledLibrary(files) {
     require(totalBytes <= 128 * 1024 * 1024, 'Library exceeds the 128 MiB prototype import limit');
     const bytes = await readBytes(file);
     const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    signal?.throwIfAborted();
     require(digest === entry.sha256, 'Compiled pack hash mismatch: ' + entry.edition);
     const pack = parse(bytes);
     require(pack?.version === 1 && Array.isArray(pack.works) && pack.works.length === 1 && pack.works[0].id === entry.edition, 'Pack edition mismatch');
-    require(pack.works[0].title === edition.title && entry.title === edition.title && pack.works[0].language === 'English', 'Pack metadata mismatch');
+    require(pack.works[0].title === edition.title && entry.title === edition.title && pack.works[0].language === edition.language, 'Pack metadata mismatch');
     require(['local', 'restricted'].includes(pack.works[0].rights), 'Unexpected private pack rights');
     require(Array.isArray(pack.passages) && pack.passages.length === entry.passages && pack.passages.length > 0, 'Pack passage count mismatch');
     require(Array.isArray(pack.concepts) && !pack.concepts.length && Array.isArray(pack.relationships) && !pack.relationships.length, 'Expected source-only compiler pack');
-    require(Array.isArray(entry.files) && entry.files.length && new Set(entry.files).size === entry.files.length, 'Invalid report source files');
-    const selected = new Set(entry.files);
-    for (const id of selected) {
-      const original = catalogue.files[id];
-      require(active.has(id) && original?.edition_id === entry.edition && ['downloaded', 'duplicate'].includes(original.status), 'Source file no longer eligible; recompile');
-    }
     for (const passage of pack.passages) {
       const source = passage?.source;
       const original = catalogue.files[source?.fileId];
@@ -136,6 +142,7 @@ export async function loadCompiledLibrary(files) {
     combined.works.push(pack.works[0]);
     combined.passages.push(...pack.passages);
   }
+  signal?.throwIfAborted();
   return validateCorpus(combined);
 }
 

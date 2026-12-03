@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { validateCorpus, searchCorpus, conceptContext, evidenceParts, loadCompiledLibrary, adjacentPassages } from './core.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
@@ -190,4 +195,93 @@ test('library fails closed on stale rights, inactive sources, bad counts, missin
     f.refresh();
     await assert.rejects(loadCompiledLibrary(f.files), error);
   }
+});
+
+test('folder import accepts the real compiler output with lowercase English metadata', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'crossleaf-roundtrip-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const edition = 'edition-' + 'a'.repeat(24);
+  const originalPath = 'originals/sivananda/html/example.html';
+  const html = '<html><body><main><p>Synthetic abhyāsa passage.</p></main></body></html>';
+  const sha256 = createHash('sha256').update(html).digest('hex');
+  const catalogue = {
+    schema_version: 1, sources: {}, leads: {},
+    works: { 'work-a': { id: 'work-a', author: 'Synthetic author' } },
+    editions: { [edition]: { id: edition, work_id: 'work-a', title: 'Synthetic book',
+      language: 'english', publisher: 'Example', variant: 'web',
+      source_urls: ['https://example.org/book'], rights: { local_access: 'publisher_offers_free_access', public_redistribution: 'unreviewed' } } },
+    files: { 'file-a': { id: 'file-a', edition_id: edition, format: 'html', status: 'downloaded',
+      local_path: originalPath, sha256, download_url: 'https://example.org/book' } }
+  };
+  const write = async (path, contents) => {
+    const destination = join(root, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, contents);
+  };
+  await write(originalPath, html);
+  await write('catalogue/sivananda.json', JSON.stringify(catalogue));
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'py' : 'python3');
+  execFileSync(python, [fileURLToPath(new URL('../scripts/compile_sivananda.py', import.meta.url)), '--root', root]);
+  const reportPath = 'reports/sivananda-compile.json';
+  const report = JSON.parse(await readFile(join(root, reportPath), 'utf8'));
+  assert.equal(report.editions.length, 1);
+  const paths = [reportPath, 'catalogue/sivananda.json', report.editions[0].path];
+  const files = await Promise.all(paths.map(async path => {
+    const bytes = Uint8Array.from(await readFile(join(root, path)));
+    return { webkitRelativePath: 'crossleaf-data/' + path, size: bytes.length, arrayBuffer: async () => bytes.buffer };
+  }));
+  const corpus = await loadCompiledLibrary(files);
+  assert.equal(corpus.works.get(edition).language, 'english');
+  assert.equal(searchCorpus(corpus, 'abhyasa').passages[0].text, 'Synthetic abhyāsa passage.');
+});
+
+test('a pack language differing from its catalogue language is rejected', async () => {
+  const f = await libraryFixture();
+  f.catalogue.editions[f.report.editions[0].edition].language = 'english';
+  f.refresh();
+  await assert.rejects(loadCompiledLibrary(f.files), /Pack metadata mismatch/);
+});
+
+test('inactive or otherwise ineligible source blocks the pack before any read', async () => {
+  for (const change of [
+    f => { f.catalogue.active_file_ids = []; },
+    f => { f.catalogue.files['file-a'].status = 'failed'; },
+    f => { f.catalogue.files['file-a'].edition_id = f.report.editions[1].edition; },
+    f => { f.report.editions[0].files = []; }
+  ]) {
+    const f = await libraryFixture();
+    const file = f.files.find(file => file.webkitRelativePath.endsWith(f.report.editions[0].path));
+    let reads = 0;
+    const read = file.arrayBuffer;
+    file.arrayBuffer = async () => { reads++; return read(); };
+    change(f);
+    f.refresh();
+    await assert.rejects(loadCompiledLibrary(f.files), /no longer eligible|Invalid report source files/);
+    assert.equal(reads, 0);
+  }
+});
+
+test('cancelling a folder load stops further reads and never returns a partial corpus', async () => {
+  const f = await libraryFixture();
+  const controller = new AbortController();
+  const first = f.files.find(file => file.webkitRelativePath.endsWith(f.report.editions[0].path));
+  const second = f.files.find(file => file.webkitRelativePath.endsWith(f.report.editions[1].path));
+  const readFirst = first.arrayBuffer;
+  let firstReads = 0;
+  let secondReads = 0;
+  first.arrayBuffer = async () => {
+    firstReads++;
+    const bytes = await readFirst();
+    controller.abort();
+    return bytes;
+  };
+  const readSecond = second.arrayBuffer;
+  second.arrayBuffer = async () => { secondReads++; return readSecond(); };
+  await assert.rejects(loadCompiledLibrary(f.files, { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(firstReads, 1);
+  assert.equal(secondReads, 0);
+  await assert.rejects(loadCompiledLibrary(f.files, { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(firstReads, 1);
+  const replacement = await loadCompiledLibrary(f.files);
+  assert.equal(replacement.passages.size, 4);
 });

@@ -15,7 +15,13 @@ const button = (label, action, className) => {
 };
 let corpus;
 let selection;
-let importVersion = 0;
+let importController;
+
+function beginImport() {
+  importController?.abort();
+  importController = new AbortController();
+  return importController.signal;
+}
 
 function showPassage(passage, evidence) {
   const work = corpus.works.get(passage.workId);
@@ -155,33 +161,35 @@ byId('work-filter').addEventListener('change', () => { if (corpus) renderResults
 byId('library').addEventListener('change', async event => {
   const files = Array.from(event.target.files);
   if (!files.length) return;
-  const version = ++importVersion;
+  event.target.value = '';
+  const signal = beginImport();
   byId('error').textContent = '';
   byId('progress').textContent = 'Verifying current library packs…';
   try {
-    const validated = await loadCompiledLibrary(files);
-    if (version === importVersion) {
+    const validated = await loadCompiledLibrary(files, { signal });
+    if (!signal.aborted) {
       showCorpus(validated, 'Private local library · ' + validated.works.size + ' editions · ' + validated.passages.size.toLocaleString() + ' passages. Extraction and passage-level attribution not independently reviewed.');
     }
   } catch (error) {
-    if (version === importVersion) byId('error').textContent = 'Library import failed; previous corpus unchanged. ' + error.message;
+    if (!signal.aborted) byId('error').textContent = 'Library import failed; previous corpus unchanged. ' + error.message;
   } finally {
-    if (version === importVersion) byId('progress').textContent = '';
-    event.target.value = '';
+    if (!signal.aborted) byId('progress').textContent = '';
   }
 });
 byId('import').addEventListener('change', async event => {
   const file = event.target.files[0];
   if (!file) return;
-  const version = ++importVersion;
+  event.target.value = '';
+  const signal = beginImport();
   byId('progress').textContent = '';
+  byId('error').textContent = '';
   try {
     if (file.size > 10 * 1024 * 1024) throw new Error('Prototype limit: 10 MiB per corpus.');
     const parsed = JSON.parse(await file.text());
-    if (version === importVersion) loadCorpus(parsed);
+    if (!signal.aborted) loadCorpus(parsed);
   } catch (error) {
-    if (version === importVersion) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
-  } finally { if (version === importVersion) event.target.value = ''; }
+    if (!signal.aborted) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
+  }
 });
 try {
   const response = await fetch('./demo.json');
