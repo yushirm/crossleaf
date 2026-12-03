@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossleaf · Study room</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.mjs"></script>
+</head>
+<body>
+<header class="masthead">
+  <div><p class="eyebrow">Crossleaf / Development prototype</p><h1>The study room<span>.</span></h1><p>Follow an idea back to the page.</p></div>
+  <div class="import"><label for="import">Open a local corpus (JSON)</label><input type="file" id="import" accept=".json,application/json"><button id="reset" type="button">Restore demonstration</button></div>
+</header>
+<main>
+  <p id="status" role="status" aria-live="polite">Loading demonstration…</p>
+  <noscript>This prototype requires JavaScript to read and navigate the corpus.</noscript>
+  <section aria-labelledby="library-title" class="library">
+    <h2 id="library-title">01 / Library</h2><p id="corpus-title"></p>
+    <label for="search">Find a concept or passage</label><input id="search" type="search" placeholder="Try abhyasa or attention" autocomplete="off">
+    <h3>Concept index</h3><ul id="concepts" class="index"></ul>
+    <h3>Passages</h3><ul id="passages" class="index"></ul>
+  </section>
+  <section aria-labelledby="map-title" class="map">
+    <h2 id="map-title">02 / Connections</h2>
+    <p class="muted">Only relationships marked reviewed in the imported corpus appear here. A review label is not independent verification.</p>
+    <div id="graph" class="graph"></div>
+  </section>
+  <section aria-labelledby="reader-title" class="reader">
+    <h2 id="reader-title">03 / Source</h2><div id="reader"><p>Select a passage or relationship to inspect its evidence.</p></div>
+  </section>
+</main>
+<footer>Local-first · No account · No AI · No external requests</footer>
+</body>
+</html>

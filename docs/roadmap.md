@@ -4,14 +4,18 @@ Status: proposed, not implemented. Build in small, independently reviewable incr
 
 | Milestone | Status | Exit gate |
 |---|---|---|
-| 0. Foundations | In review | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
-| 1. First vertical slice (development prototype) | Next | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
+| 0. Foundations | Complete | Hinduism-first mission, evidence rules, source-rights plan, and contributor guidance documented |
+| 1. First vertical slice (development prototype) | In review | A small corpus of officially free editions for permitted local use, or original synthetic fixtures, imports reproducibly; reader, search, and a focused 2D map link to real source spans; automated tests catch broken evidence |
 | 2. Sivananda catalogue and pilot (first public reader release) | Planned | Bibliographic inventory with coverage gaps and rights status; a representative Sivananda collection available through authorised free downloads or cleared bundled editions, reviewed links and source navigation |
 | 3. Study and inquiry | Planned | Cross-book comparison, Sanskrit aliases, guided reading; optional AI answers cite source spans and abstain when evidence is insufficient |
 | 4. Wider Hindu collections | Planned | Add authorised Gita and Upanishadic material; preserve edition, tradition, language and interpretation boundaries |
 | 5. Laboratory | Later | Controlled comparisons of grounded vs ungrounded answers with matched prompts, ordinary retrieval controls, citation checks and human-reviewed evaluation |
 
 Milestone 1 is for development and demonstration, not a public reader release. Milestone 2 ships when its representative collection and the first-release features in the README are ready. Where redistribution is not documented, provide official download links and permitted local import instead of hosting the books or derived restricted content. Pending redistribution permission does not block the software or catalogue release.
+
+## Prototype increment
+
+A dependency-free browser study room using original synthetic fixtures is in review. See [run instructions and limits](../prototype/README.md). The actual downloader and corpus acquisition are a separate workstream; integrate its manifest after it is available. Do not mark milestone 1 complete until the browser workflow and CI are verified.
 
 ## Next engineering increment
 

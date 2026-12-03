@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "title": "A practice notebook · synthetic demonstration",
+  "editions": [
+    {
+      "id": "demo",
+      "title": "A practice notebook",
+      "author": "Crossleaf contributors (original test material)",
+      "edition": "Demonstration, version 1",
+      "language": "en",
+      "source": "Original synthetic fixture; not a Hindu scripture or Sivananda text",
+      "kind": "Synthetic study notes",
+      "rights": "redistributable",
+      "rightsNote": "Original project fixture, Apache-2.0"
+    }
+  ],
+  "passages": [
+    {
+      "id": "practice",
+      "editionId": "demo",
+      "locator": "Note 1",
+      "text": "In this fictional study note, regular practice supports steadiness of attention. The example is invented for testing, not taken from a scripture or teacher."
+    },
+    {
+      "id": "dispassion",
+      "editionId": "demo",
+      "locator": "Note 2",
+      "text": "This fictional study note discusses dispassion and attention in separate sentences. It makes no claim that one causes the other."
+    },
+    {
+      "id": "attention",
+      "editionId": "demo",
+      "locator": "Note 3",
+      "text": "In this fictional study note, steadiness of attention helps a reader return to the chosen exercise. This is an invented example, not a historical teaching."
+    }
+  ],
+  "concepts": [
+    {
+      "id": "practice",
+      "label": "Abhyāsa",
+      "aliases": [
+        "practice",
+        "abhyasa"
+      ]
+    },
+    {
+      "id": "attention",
+      "label": "Attention",
+      "aliases": [
+        "steadiness",
+        "focus"
+      ]
+    },
+    {
+      "id": "exercise",
+      "label": "Chosen exercise",
+      "aliases": [
+        "exercise"
+      ]
+    },
+    {
+      "id": "dispassion",
+      "label": "Vairāgya",
+      "aliases": [
+        "dispassion",
+        "vairagya"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "r1",
+      "from": "practice",
+      "to": "attention",
+      "label": "supports steadiness of",
+      "passageId": "practice",
+      "quote": "regular practice supports steadiness of attention",
+      "start": 30,
+      "end": 79,
+      "review": "reviewed",
+      "reviewNote": "The synthetic sentence explicitly states the connection."
+    },
+    {
+      "id": "r2",
+      "from": "attention",
+      "to": "exercise",
+      "label": "helps return to",
+      "passageId": "attention",
+      "quote": "steadiness of attention helps a reader return to the chosen exercise",
+      "start": 30,
+      "end": 98,
+      "review": "reviewed",
+      "reviewNote": "The synthetic sentence explicitly states the connection."
+    },
+    {
+      "id": "r3",
+      "from": "dispassion",
+      "to": "attention",
+      "label": "causes",
+      "passageId": "dispassion",
+      "quote": "dispassion and attention",
+      "start": 36,
+      "end": 60,
+      "review": "unreviewed",
+      "reviewNote": "Co-occurrence does not establish causation."
+    }
+  ]
+}
