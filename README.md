@@ -6,7 +6,9 @@ Crossleaf is an open-source, local-first knowledge explorer for Hindu scriptures
 
 The goal is not to replace reading, a teacher or a tradition with a chatbot. It is to help readers find original passages, follow relationships between teachings, compare interpretations in context and investigate questions with evidence.
 
-## First release
+## First public release
+
+The first public reader release is milestone 2: the Sivananda pilot, with a representative collection documented as permitted for public redistribution. Milestone 1 is a development prototype; if permissions are pending, the public release waits. The software repository remains open.
 
 - A searchable library with stable, inspectable source references.
 - A focused two-dimensional map of concepts, passages and relationships.
