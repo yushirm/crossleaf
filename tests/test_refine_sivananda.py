@@ -53,6 +53,29 @@ class RefinementTests(unittest.TestCase):
         self.assertEqual((self.root / result['previous_report']).read_bytes(), before)
         self.assertEqual([e['edition'] for e in self.run_compiler()['retired']], [retired])
 
+    def test_damaged_report_is_archived_byte_for_byte_and_rebuilt(self):
+        self.add_file('html', b'<html><body><p>Example.</p></body></html>')
+        current = self.root / 'reports/sivananda-compile.json'
+        for damaged in (b'{', b'\xff', b'[]', b'{"language":"English"}',
+                        b'{"language":"English","editions":[null],"skipped":[]}'):
+            with self.subTest(damaged=damaged):
+                before = self.run_compiler()['editions'][0]['sha256']
+                current.write_bytes(damaged)
+                rebuilt = self.run_compiler()
+                self.assertIsNone(rebuilt['coverage_regressed'])
+                self.assertEqual(rebuilt['prior_coverage'], 'unknown')
+                self.assertEqual((self.root / rebuilt['damaged_previous_report']).read_bytes(), damaged)
+                self.assertEqual(rebuilt['editions'][0]['sha256'], before)
+                self.assertEqual(json.loads(current.read_bytes()), rebuilt)
+
+    def test_note_only_epub_falls_back_to_body_text(self):
+        self.cover_fixture(('notes.xhtml', '<html><body><aside role="doc-footnote">Note.</aside></body></html>'))
+        self.assertEqual(self.run_compiler()['editions'], [])
+        self.add_file('html', b'<html><body><p>Body text.</p></body></html>')
+        entry = self.run_compiler()['editions'][0]
+        self.assertEqual(entry['files'], ['file-html'])
+        self.assertIn('body', entry['fallback_errors'][0]['error'])
+
     def test_unchanged_catalogue_and_intact_packs_keep_last_good_index(self):
         original = self.add_file('html', b'<html><body><p>Example.</p></body></html>')
         self.run_compiler()

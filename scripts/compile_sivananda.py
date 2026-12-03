@@ -6,10 +6,12 @@ from html.parser import HTMLParser
 from importlib.metadata import version
 import json
 import logging
+import os
 from pathlib import Path
 import posixpath
 import re
 import sys
+from tempfile import NamedTemporaryFile
 from time import perf_counter
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -400,8 +402,8 @@ def compile_edition(root, work, edition, files, *, required_html_orders=(), pdf_
                 if not count:
                     raise ValueError("No readable blocks")
                 used.append(file)
-            if not any("role" not in passage for passage in passages):
-                raise ValueError("Representation has only contents or publication matter")
+            if not any("role" not in p and p["source"]["block"] < SUPPLEMENTAL_BLOCK_BASE for p in passages):
+                raise ValueError("Representation has no body blocks outside contents, publication matter or supplements")
             notices = [notice for file in used for key in ("rights_notices", "rights")
                        for notice in file.get("document_metadata", {}).get(key, [])]
             rights = edition["rights"].get("public_redistribution", "unreviewed")
@@ -563,6 +565,70 @@ def prior_packs_intact(root, entries):
         return False
 
 
+def valid_report_shape(report):
+    """Validate the historical fields used to reconcile coverage or keep an index."""
+    def matches(value, pattern):
+        return isinstance(value, str) and bool(re.fullmatch(pattern, value))
+
+    def has_edition(entry):
+        return isinstance(entry, dict) and matches(entry.get("edition"), r"edition-[0-9a-f]{24}")
+
+    if not isinstance(report, dict) or report.get("language") != "English":
+        return False
+    if "catalogue_sha256" in report and not matches(report["catalogue_sha256"], r"[0-9a-f]{64}"):
+        return False
+    if "previous_report" in report and not matches(report["previous_report"], r"reports/sivananda-history/[0-9a-f]{64}\.json"):
+        return False
+    for field in ("editions", "skipped", "retired", "unavailable"):
+        entries = report.get(field, [] if field in {"retired", "unavailable"} else None)
+        if not isinstance(entries, list) or not all(has_edition(entry) for entry in entries):
+            return False
+        if len({entry["edition"] for entry in entries}) != len(entries):
+            return False
+        if field != "editions" and any(not isinstance(entry.get("reason"), str) for entry in entries):
+            return False
+    if any(type(entry.get("previously_published")) is not bool for entry in report.get("unavailable", [])):
+        return False
+    for entry in report["editions"]:
+        eid, digest, files = entry["edition"], entry.get("sha256"), entry.get("files")
+        if (not matches(digest, r"[0-9a-f]{64}") or entry.get("path") != f"compiled/sivananda/{eid}-{digest}.json"
+                or not isinstance(entry.get("title"), str) or not entry["title"].strip()
+                or type(entry.get("passages")) is not int or entry["passages"] <= 0
+                or not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files)
+                or len(set(files)) != len(files)):
+            return False
+    return True
+
+
+def read_prior_report(root, current):
+    """Quarantine invalid bytes before publishing a replacement; do not move current."""
+    if not current.exists():
+        return {}, None
+    raw = current.read_bytes()
+    try:
+        previous = json.loads(raw)
+        if valid_report_shape(previous):
+            return previous, None
+    except (ValueError, RecursionError):
+        pass
+    relative = Path(f"reports/sivananda-history/damaged-{hashlib.sha256(raw).hexdigest()}.bin")
+    archive = checked_path(root, relative)
+    if not archive.is_file() or archive.read_bytes() != raw:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=archive.parent, suffix=".part", delete=False) as stream:
+            temp = Path(stream.name)
+            try:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                temp.replace(archive)
+            finally:
+                stream.close()
+                temp.unlink(missing_ok=True)
+    return {}, relative.as_posix()
+
+
 def compile_library(root, *, pdf_fallback=False, sample_ids=None):
     start = perf_counter()
     root = root.resolve()
@@ -575,7 +641,7 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
             raise ValueError("Sample edition IDs must be present in the acquisition catalogue")
         by_edition, html_orders = edition_sources(data)
         current = checked_path(root, Path("reports/sivananda-compile.json"))
-        previous = read_json(current) if sample_ids is None and current.is_file() else {}
+        previous, damaged = read_prior_report(root, current) if sample_ids is None else ({}, None)
         previous_entries = previous.get("editions", [])
         previous_ids = {entry["edition"] for entry in previous_entries}
         previous_retired = {entry["edition"] for entry in previous.get("retired", [])}
@@ -627,7 +693,9 @@ def compile_library(root, *, pdf_fallback=False, sample_ids=None):
         quality.update(cache_hits=cache_hits, seconds=round(perf_counter() - start, 3), pypdf=pdf_version)
         report["quality"] = quality
         regressions = {item["edition"] for item in report["unavailable"] if item["previously_published"]}
-        report["coverage_regressed"] = bool(regressions)
+        report["coverage_regressed"] = None if damaged else bool(regressions)
+        if damaged:
+            report.update(prior_coverage="unknown", damaged_previous_report=damaged)
         report_path = current
         if sample_ids is not None:
             report_path = checked_path(root, Path("reports/sivananda-sample.json"))
@@ -724,6 +792,8 @@ def main():
           f"{sum(item['passages'] for item in report['editions'])} passages; "
           f"{len(report['skipped'])} skipped ({len(report['unavailable'])} unavailable); "
           f"{len(report['retired'])} retired. See {report['report_path']}.")
+    if report.get("prior_coverage") == "unknown":
+        print("Prior coverage unknown: saved the damaged report and rebuilt from verified sources.")
     return 0 if report["editions"] and not report["coverage_regressed"] else 1
 
 
