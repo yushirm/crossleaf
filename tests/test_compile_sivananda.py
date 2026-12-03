@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -71,14 +72,16 @@ class CompilerTests(unittest.TestCase):
         with ZipFile(source, "w") as archive:
             archive.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
             archive.writestr("OPS/book.opf", '<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>')
-            archive.writestr("OPS/a.xhtml", "<html><body><p>Alpha</p></body></html>")
+            archive.writestr("OPS/a.xhtml", '<x:html xmlns:x="http://www.w3.org/1999/xhtml"><x:body><x:p>Alpha</x:p></x:body></x:html>')
             archive.writestr("OPS/b.xhtml", "<html><body><p>Beta</p></body></html>")
         self.add_file("epub", source.read_bytes())
+        self.data["files"]["file-epub"]["document_metadata"] = {"rights": ["Publisher notice", "Publisher notice"]}
         report = self.run_compiler()
         pack = json.loads((self.root / report["editions"][0]["path"]).read_bytes())
         self.assertEqual([p["text"] for p in pack["passages"]], ["Beta", "Alpha"])
         self.assertEqual(report["editions"][0]["files"], ["file-epub"])
         self.assertEqual(pack["passages"][0]["source"]["member"], "OPS/b.xhtml")
+        self.assertEqual(pack["works"][0]["rightsNotice"].count("Publisher notice"), 1)
 
     def test_bad_epub_falls_back_to_verified_html(self):
         self.add_file("epub", b"not a zip")
@@ -101,8 +104,49 @@ class CompilerTests(unittest.TestCase):
         self.assertTrue(report["skipped"][0]["errors"])
 
     def test_html_ignores_executable_and_navigation_content(self):
-        self.assertEqual(html_blocks(b"<html><body><main><p>A<script>bad</script>B</p><nav>bad</nav><p>C</p></main></body></html>"),
+        self.assertEqual(html_blocks(b"<html><body><main><p>A<script>bad</script>B</p><nav>bad</nav><p hidden>Draft</p><div hidden><p>Hidden child</p></div><p>C</p></main></body></html>"),
                          ["A", "B", "C"])
+
+
+    def test_optional_paragraph_end_tags(self):
+        from compile_sivananda import PassageParser
+        parser = PassageParser()
+        parser.feed("<html><body>" + "<p>Paragraph" * 10000)
+        self.assertLess(len(parser.stack), 10)
+        self.assertEqual(parser.result(), ["Paragraph"] * 10000)
+
+    def test_git_ancestor_rejected(self):
+        self.root = self.root / "nested"
+        self.root.mkdir()
+        self.add_file("html", HTML)
+        (self.root.parent / ".git").mkdir()
+        with self.assertRaisesRegex(ValueError, "outside any Git checkout"):
+            self.run_compiler()
+        self.assertFalse((self.root / "compiled").exists())
+
+    def test_interrupted_report_keeps_previous_pack(self):
+        original = self.add_file("html", HTML)
+        report = self.run_compiler()
+        report_path = self.root / "reports/sivananda-compile.json"
+        old_report = report_path.read_bytes()
+        old_pack = self.root / report["editions"][0]["path"]
+        old_bytes = old_pack.read_bytes()
+        self.assertEqual(hashlib.sha256(old_bytes).hexdigest(), report["editions"][0]["sha256"])
+        updated = HTML.replace(b"Second passage.", b"Second passage.</p><p>Third passage.")
+        original.write_bytes(updated)
+        self.data["files"]["file-html"]["sha256"] = hashlib.sha256(updated).hexdigest()
+        def interrupt(path, value):
+            if path == report_path:
+                raise OSError("simulated interruption")
+            write_json(path, value)
+        with patch("compile_sivananda.write_json", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "simulated interruption"):
+                self.run_compiler()
+        self.assertEqual(report_path.read_bytes(), old_report)
+        self.assertEqual(old_pack.read_bytes(), old_bytes)
+        next_report = self.run_compiler()
+        self.assertNotEqual(next_report["editions"][0]["path"], report["editions"][0]["path"])
+        self.assertEqual(next_report["editions"][0]["passages"], 4)
 
 
 if __name__ == "__main__":

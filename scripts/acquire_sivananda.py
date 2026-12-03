@@ -743,6 +743,12 @@ def run_acquisition(args, root):
     return bool(source_errors or summary["failures"])
 
 
+def require_private_root(root):
+    if root.is_relative_to(REPO) or any((parent / ".git").exists() or (parent / ".git").is_symlink()
+                                        for parent in (root, *root.parents)):
+        raise AcquisitionError("--root must be outside any Git checkout")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="corpus directory outside Git")
@@ -756,8 +762,10 @@ def main():
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     root = args.root.resolve()
-    if root.is_relative_to(REPO) or any((parent / ".git").exists() for parent in (root, *root.parents)):
-        parser.error("--root must be outside any Git checkout")
+    try:
+        require_private_root(root)
+    except AcquisitionError as error:
+        parser.error(str(error))
     if args.export:
         args.export = args.export.resolve()
         if args.export.is_relative_to(root):

@@ -13,7 +13,7 @@ from zipfile import ZipFile, BadZipFile
 
 from acquire_sivananda import (
     DEFAULT_ROOT, CATALOGUE_PATH, MAX_BYTES, checked_path, decode_html,
-    read_catalogue, write_json, library_lock,
+    read_catalogue, write_json, library_lock, require_private_root,
 )
 
 BLOCKS = {"p", "div", "section", "article", "li", "blockquote", "pre",
@@ -35,11 +35,11 @@ class PassageParser(HTMLParser):
         self.has_content = False
 
     def scope(self):
-        if any(tag in IGNORE for tag, _ in self.stack):
+        if any(tag in IGNORE or hidden for tag, _, hidden in self.stack):
             return None
-        if not any(tag == "body" for tag, _ in self.stack):
+        if not any(tag == "body" for tag, _, _ in self.stack):
             return None
-        return "content" if any(content for _, content in self.stack) else "body"
+        return "content" if any(content for _, content, _ in self.stack) else "body"
 
     def flush(self):
         for scope, buffer in self.buffers.items():
@@ -49,6 +49,8 @@ class PassageParser(HTMLParser):
             buffer.clear()
 
     def handle_starttag(self, tag, attrs):
+        if tag == "p":
+            self.handle_endtag("p")
         if tag in BLOCKS or tag in IGNORE or tag == "main":
             self.flush()
         if tag == "br" and self.scope():
@@ -57,8 +59,10 @@ class PassageParser(HTMLParser):
             return
         attrs = dict(attrs)
         content = tag == "main" or "post-content" in (attrs.get("class") or "").split()
-        self.has_content |= content
-        self.stack.append((tag, content))
+        hidden = "hidden" in attrs
+        self.stack.append((tag, content, hidden))
+        if content and self.scope():
+            self.has_content = True
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -86,6 +90,31 @@ class PassageParser(HTMLParser):
 def html_blocks(data):
     parser = PassageParser()
     parser.feed(decode_html(data))
+    return parser.result()
+
+
+def xhtml_blocks(data):
+    """XML parsing resolves XHTML prefixes while preserving text and tails."""
+    root = ET.fromstring(data)
+    parser = PassageParser()
+
+    def visit(element):
+        tag = element.tag
+        if tag.startswith("{http://www.w3.org/1999/xhtml}"):
+            tag = tag.split("}", 1)[1]
+        elif tag.startswith("{"):
+            # Foreign content is not book prose (e.g. embedded SVG).
+            return
+        parser.handle_starttag(tag, list(element.attrib.items()))
+        if element.text:
+            parser.handle_data(element.text)
+        for child in element:
+            visit(child)
+            if child.tail:
+                parser.handle_data(child.tail)
+        parser.handle_endtag(tag)
+
+    visit(root)
     return parser.result()
 
 
@@ -123,9 +152,10 @@ def epub_documents(path):
             if item.get("media-type") != "application/xhtml+xml":
                 raise ValueError("Unsupported EPUB spine media type")
             member = archive_member(posixpath.dirname(package_path), item["href"])
-            blocks = html_blocks(archive.read(member))
-            if blocks:
-                yield member, blocks
+            blocks = xhtml_blocks(archive.read(member))
+            if not blocks:
+                raise ValueError(f"No readable blocks in EPUB spine member: {member}")
+            yield member, blocks
 
 
 def verified_original(root, file):
@@ -186,8 +216,8 @@ def compile_edition(root, work, edition, files):
                 if not count:
                     raise ValueError("No readable blocks")
                 used.append(file)
-            notices = [notice for file in used for notice in
-                       file.get("document_metadata", {}).get("rights_notices", [])]
+            notices = [notice for file in used for key in ("rights_notices", "rights")
+                       for notice in file.get("document_metadata", {}).get(key, [])]
             rights = edition["rights"].get("public_redistribution", "unreviewed")
             attribution = work["author"] + " (" + work.get("author_role", "author") + ")"
             credits = edition.get("attributions", {})
@@ -215,8 +245,7 @@ def compile_library(root):
     root = root.resolve()
     if not (root / CATALOGUE_PATH).is_file():
         raise ValueError("Local acquisition catalogue missing")
-    if root.is_relative_to(Path(__file__).resolve().parents[1]):
-        raise ValueError("Keep the private library outside the repository")
+    require_private_root(root)
     with library_lock(checked_path(root, Path(".sivananda.lock"))):
         data = read_catalogue(checked_path(root, CATALOGUE_PATH))
         by_edition = defaultdict(list)
@@ -241,10 +270,16 @@ def compile_library(root):
                 report["skipped"].append({"edition": edition["id"], "reason": "no supported complete representation",
                                           "errors": errors})
                 continue
-            destination = checked_path(root, output.relative_to(root) / (edition["id"] + ".json"))
-            write_json(destination, pack)
+            serialized = (json.dumps(pack, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            digest = hashlib.sha256(serialized).hexdigest()
+            destination = checked_path(root, output.relative_to(root) / f'{edition["id"]}-{digest}.json')
+            if destination.exists():
+                if destination.read_bytes() != serialized:
+                    raise ValueError("Existing compiled pack does not match its content hash")
+            else:
+                write_json(destination, pack)
             report["editions"].append({"edition": edition["id"], "title": edition["title"],
-                                       "path": destination.relative_to(root).as_posix(),
+                                       "path": destination.relative_to(root).as_posix(), "sha256": digest,
                                        "passages": len(pack["passages"]), "files": selected,
                                        "fallback_errors": errors})
         write_json(checked_path(root, Path("reports/sivananda-compile.json")), report)
