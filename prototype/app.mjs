@@ -4,6 +4,7 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, resumeJourneyStep } from './journeys.mjs';
+import { retrieveInquiry, QUESTION_LIMIT, INQUIRY_RESULT_LIMIT } from './inquiry.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -29,6 +30,9 @@ let journeyId;
 let journeyStep = 0;
 let journeyProgress = new Map();
 let journeyPositions = new Map();
+let inquiryOpen = false;
+let inquiryDraft = '';
+let inquiryQuestion;
 let atlasObserver;
 let importController;
 let reviews = new Map();
@@ -257,7 +261,8 @@ function reviewEditor(passage, openedReview) {
     reviews.delete(key);
     reviewsDirty = true;
     updateReviewStatus();
-    if (atlasOpen) showAtlas(false);
+    if (inquiryOpen) showInquiry(false);
+    else if (atlasOpen) showAtlas(false);
     else if (journeyId !== undefined) showJourneys(false);
     else if (selection) showConcept(selection, false);
     showPassage(passage, undefined, undefined, undefined, true);
@@ -317,7 +322,8 @@ function reviewEditor(passage, openedReview) {
       reviewsDirty = true;
       updateReviewStatus();
       // Saving a review while studying must not navigate away from the question.
-      if (journeyId !== undefined) showJourneys(false);
+      if (inquiryOpen) showInquiry(false);
+      else if (journeyId !== undefined) showJourneys(false);
       else showConcept(record.conceptId, false);
       showPassage(passage, undefined, undefined, record, true);
     } catch (error) {
@@ -421,10 +427,119 @@ function editionEvidenceSection(id) {
   return section;
 }
 
+function showInquiry(focus = true) {
+  if (!corpus) return;
+  atlasObserver?.disconnect();
+  atlasObserver = undefined;
+  inquiryOpen = true;
+  atlasOpen = false;
+  journeyId = undefined;
+  selection = undefined;
+  const graph = byId('graph');
+  const form = make('form', undefined, 'inquiry-form');
+  const label = make('label', 'What would you like to investigate?');
+  const question = make('textarea');
+  question.id = 'inquiry-question';
+  question.rows = 3;
+  question.maxLength = QUESTION_LIMIT;
+  question.value = inquiryDraft;
+  question.placeholder = 'e.g. What does the source say about Vairāgya?';
+  label.htmlFor = question.id;
+  const submit = make('button', 'Find source material');
+  submit.type = 'submit';
+  const results = make('section', undefined, 'inquiry-results');
+  results.setAttribute('aria-label', 'Inquiry results');
+  function run(moveFocus = false) {
+    results.replaceChildren();
+    if (inquiryQuestion === undefined) return;
+    const heading = make('h3', 'Source candidates');
+    heading.tabIndex = -1;
+    results.append(heading, make('p', 'Question: ' + inquiryQuestion),
+      make('p', 'Edition scope: ' + editionScope(corpus, byId('work-filter').value).label, 'meta'));
+    let retrieved;
+    try {
+      retrieved = retrieveInquiry(corpus, reviews, inquiryQuestion, { workId: byId('work-filter').value });
+    } catch (error) {
+      results.append(make('p', error.message, 'unreviewed'));
+      if (moveFocus) heading.focus();
+      return;
+    }
+    const status = make('p', retrieved.status === 'no-terms'
+      ? 'No usable search terms. Enter a specific concept or content word.'
+      : retrieved.status === 'no-matches'
+        ? 'Insufficient retrieved evidence: no candidates matched in this scope. This does not establish that the teaching is absent.'
+        : 'No answer generated. These candidates may help investigate the question, but even exact word matches and local reviews do not establish that a source answers it.', 'unreviewed');
+    status.setAttribute('role', 'status');
+    results.append(status, make('p', 'Search terms: ' + (retrieved.terms.join(' · ') || 'None') +
+      ' · ' + retrieved.scanned.toLocaleString() + ' eligible passages searched. Labelled contents and publication matter are excluded.', 'meta'));
+    if (byId('work-filter').value) results.append(button('Search all editions', () => {
+      byId('work-filter').value = '';
+      updateReaderScope();
+      renderResults();
+      run(true);
+    }));
+    if (retrieved.concepts.length) {
+      results.append(make('h3', 'Recognised vocabulary'));
+      const concepts = make('ul');
+      for (const { concept, via, querySpan } of retrieved.concepts) {
+        const item = make('li');
+        item.append(button(concept.label + ' · ' + via + ': ' + querySpan, () => showConcept(concept.id)));
+        concepts.append(item);
+      }
+      results.append(concepts, make('p', 'Editorial aliases and glosses expand discovery, not philosophical equivalence.', 'meta'));
+    }
+    function evidenceList(title, count, records, detail, openRecord) {
+      results.append(make('h3', title), make('p', 'Showing ' + records.length + ' of ' + count +
+        (count > INQUIRY_RESULT_LIMIT ? ' · refine the question or edition to narrow the results' : ''), 'meta'));
+      const list = make('ul');
+      for (const record of records) {
+        const passage = record.passage || corpus.passages.get(record.passageId);
+        const work = corpus.works.get(passage.workId);
+        const item = make('li');
+        const open = button(work.title + ' · ' + work.edition + ' · ' + passage.locator, () => openRecord(record, passage));
+        open.append(make('span', detail(record), 'meta'));
+        const preview = make('span', undefined, 'result-preview');
+        const start = Math.max(0, record.start - 55);
+        const end = Math.min(passage.text.length, record.end + 90);
+        preview.append(document.createTextNode((start ? '…' : '') + passage.text.slice(start, record.start)),
+          make('mark', record.quote.slice(0, 160)), document.createTextNode(record.quote.length > 160 ? '…' :
+            passage.text.slice(record.end, end) + (end < passage.text.length ? '…' : '')));
+        open.append(preview);
+        item.append(open);
+        list.append(item);
+      }
+      results.append(list);
+    }
+    evidenceList('Passage text matches (' + retrieved.fullMatches + ' match all search terms)', retrieved.lexicalCount,
+      retrieved.lexical, record => 'Unreviewed · matched ' + record.matchedTerms.length + '/' + retrieved.terms.length +
+        ' terms: ' + record.matchedTerms.join(', '), (record, passage) => showPassage(passage, undefined, record));
+    evidenceList('Vocabulary expansion matches', retrieved.expansionCount, retrieved.expanded,
+      record => 'Unreviewed terminology · ' + record.conceptIds.map(id => corpus.concepts.get(id).label).join(', '),
+      (record, passage) => showPassage(passage, undefined, record));
+    evidenceList('Private reviews involving recognised concepts', retrieved.reviewCount, retrieved.localReviews,
+      record => journeyEvidenceLabel(corpus, record), (record, passage) => showPassage(passage, undefined, undefined, record));
+    results.append(make('p', 'These lists may overlap. Review labels are user assessments, not independent scholarly verification. Open a passage to inspect its full text, attribution and surrounding context.', 'meta'));
+    if (moveFocus) heading.focus();
+  }
+  question.addEventListener('input', () => { inquiryDraft = question.value; });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    inquiryDraft = question.value;
+    inquiryQuestion = inquiryDraft.trim();
+    run(true);
+  });
+  form.append(label, question, submit);
+  graph.replaceChildren(make('h3', 'Inquiry desk'),
+    make('p', 'Search the open library with your own question. No AI, generated answers or network request. Word matching cannot interpret negation, compare doctrines or establish an answer.', 'meta'), form, results);
+  run();
+  if (focus) question.focus();
+}
+
 function showJourneys(focus = true) {
   if (!corpus?.studyVocabulary) return;
   atlasObserver?.disconnect();
   atlasObserver = undefined;
+  inquiryOpen = false;
   atlasOpen = false;
   selection = undefined;
   const graph = byId('graph');
@@ -542,6 +657,7 @@ function showAtlas(focus = true) {
   if (!corpus?.studyVocabulary) return;
   atlasObserver?.disconnect();
   atlasObserver = undefined;
+  inquiryOpen = false;
   atlasOpen = true;
   journeyId = undefined;
   selection = undefined;
@@ -721,6 +837,7 @@ function privateRelationshipSection(id) {
 }
 
 function showConcept(id, focus = true) {
+  inquiryOpen = false;
   journeyId = undefined;
   atlasObserver?.disconnect();
   atlasObserver = undefined;
@@ -756,6 +873,10 @@ function loadCorpus(input, demo = false) {
 function showCorpus(validated, status) {
   if (!confirmReviewReplacement()) throw new Error('Import cancelled; export the private notebook first.');
   corpus = withStudyVocabulary(validated);
+  inquiryOpen = false;
+  inquiryDraft = '';
+  inquiryQuestion = undefined;
+  byId('open-inquiry').hidden = false;
   comparison = emptyComparison();
   refreshComparisonControls = () => {};
   renderComparison();
@@ -845,7 +966,8 @@ byId('import-reviews').addEventListener('change', async event => {
     refreshComparisonControls = () => {};
     updateReaderScope();
     byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
-    if (atlasOpen) showAtlas(false);
+    if (inquiryOpen) showInquiry(false);
+    else if (atlasOpen) showAtlas(false);
     else if (journeyId !== undefined) showJourneys(false);
     else if (selection) showConcept(selection, false);
   } catch (error) {
@@ -853,6 +975,7 @@ byId('import-reviews').addEventListener('change', async event => {
   }
 });
 
+byId('open-inquiry').addEventListener('click', () => showInquiry());
 byId('open-atlas').addEventListener('click', () => showAtlas());
 byId('open-journeys').addEventListener('click', () => { journeyId = ''; showJourneys(); });
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
@@ -860,7 +983,8 @@ function refreshFilters() {
   if (!corpus) return;
   updateReaderScope();
   renderResults();
-  if (atlasOpen) showAtlas(false);
+  if (inquiryOpen) showInquiry(false);
+  else if (atlasOpen) showAtlas(false);
   else if (journeyId !== undefined) showJourneys(false);
   else if (corpus.studyVocabulary && selection) showConcept(selection, false);
 }

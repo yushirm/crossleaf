@@ -18,6 +18,8 @@ import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, co
 
 import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, journeyConcept, resumeJourneyStep } from './journeys.mjs';
 
+import { questionTerms, inquiryConcepts, retrieveInquiry, INQUIRY_RESULT_LIMIT } from './inquiry.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -830,4 +832,68 @@ test('journeys resume their own last visited step without creating read marks', 
   }
   assert.equal(positions.size, 1);
   assert.throws(() => setStepRead(practice, new Set(), 0, 'false'), /boolean/);
+});
+
+
+test('inquiry terms retain negation and recognise whole Unicode words', () => {
+  assert.deepEqual(questionTerms('What is Vairāgya and what is not Vairāgya?'), ['vairagya', 'not']);
+  assert.deepEqual(questionTerms('What is कर्म\u200dयोग?'), ['कर्मयोग']);
+  assert.deepEqual(questionTerms('What is it?'), []);
+  assert.throws(() => questionTerms('x'.repeat(301)), /300/);
+  assert.throws(() => questionTerms(Array.from({ length: 25 }, (_, i) => 'word' + i).join(' ')), /24/);
+});
+
+test('inquiry recognises the longest vocabulary phrase and explicitly labels gloss expansion', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.deepEqual(inquiryConcepts(corpus, 'What is Karma–Yoga?').map(row => row.concept.id), ['vocabulary-karma-yoga']);
+  assert.deepEqual(inquiryConcepts(corpus, 'Karma Yoga and Karma').map(row => row.concept.id), ['vocabulary-karma-yoga', 'vocabulary-karma']);
+  assert.equal(inquiryConcepts(corpus, 'What is dispassion?')[0].via, 'editorial gloss');
+  assert.deepEqual(inquiryConcepts(corpus, 'Karmayogam'), []);
+});
+
+test('inquiry ranks literal text coverage, not title or locator matches, and preserves exact spans', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const result = retrieveInquiry(corpus, new Map(), 'What is Karma Yoga?');
+  assert.equal(result.status, 'candidates');
+  assert.equal(result.fullMatches, 2);
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['literal', 'punctuation']);
+  assert.deepEqual(result.expanded.map(row => row.passage.id), ['literal', 'indic', 'joined']);
+  for (const row of [...result.lexical, ...result.expanded]) {
+    assert.equal(row.passage.text.slice(row.start, row.end), row.quote);
+    assert.notEqual(row.passage.id, 'metadata');
+    assert.notEqual(row.passage.id, 'structural');
+  }
+  const scoped = retrieveInquiry(corpus, new Map(), 'Karma Yoga', { workId: 'second' });
+  assert.equal(scoped.lexicalCount, 0);
+  assert.deepEqual(scoped.expanded.map(row => row.passage.id), ['indic', 'joined']);
+  assert.equal(scoped.scanned, 4);
+  assert.equal(corpus.relationships.size, 0);
+});
+
+test('inquiry abstains with no terms or matches and keeps private reviews separate', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.equal(retrieveInquiry(corpus, new Map(), 'What is it?').status, 'no-terms');
+  assert.equal(retrieveInquiry(corpus, new Map(), 'unknownword').status, 'no-matches');
+  const record = await makeReview(corpus, { conceptId: 'vocabulary-vairagya', passageId: 'metadata',
+    start: 0, end: 5, note: 'Synthetic review.', checkedOriginal: true });
+  const reviews = new Map([[reviewKey(record.conceptId, record.passageId), record]]);
+  const result = retrieveInquiry(corpus, reviews, 'dispassion');
+  assert.equal(result.lexicalCount, 0);
+  assert.deepEqual(result.expanded.map(row => row.passage.id), ['literal', 'accent']);
+  assert.deepEqual(result.localReviews, [record]);
+  assert.equal(retrieveInquiry(corpus, reviews, 'dispassion', { workId: 'demo' }).reviewCount, 0);
+  assert.equal(retrieveInquiry(validateCorpus(copy()), new Map(), 'vairagya').concepts.length, 0);
+});
+
+test('inquiry reports total counts separately from bounded results and excludes explicit contents', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  for (let i = 0; i < INQUIRY_RESULT_LIMIT + 5; i++) {
+    corpus.passages.set('extra' + i, { id: 'extra' + i, workId: 'demo', locator: 'Synthetic ' + i, text: 'Moksha', conceptIds: [] });
+  }
+  corpus.passages.get('accent').structure = { kind: 'contents' };
+  const result = retrieveInquiry(corpus, new Map(), 'Moksha');
+  assert.equal(result.lexicalCount, INQUIRY_RESULT_LIMIT + 5);
+  assert.equal(result.lexical.length, INQUIRY_RESULT_LIMIT);
+  assert.equal(result.expansionCount, INQUIRY_RESULT_LIMIT + 5);
+  assert.equal(result.expanded.length, INQUIRY_RESULT_LIMIT);
 });
