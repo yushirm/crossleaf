@@ -2,6 +2,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPa
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
+import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources } from './comparison.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -20,6 +21,7 @@ const button = (label, action, className) => {
 let corpus;
 let selection;
 let readerWorkId;
+let comparison = emptyComparison();
 let atlasOpen = false;
 let atlasObserver;
 let importController;
@@ -53,6 +55,74 @@ function updateReaderScope() {
   byId('reader-scope').textContent = scope.readerOutsideFilter
     ? 'The open passage is outside the active edition filter. It remains open to preserve your reading position and review draft.'
     : '';
+}
+
+function renderComparison(message = '') {
+  const panel = byId('comparison-panel');
+  const sources = comparisonSources(corpus, comparison);
+  panel.hidden = sources.every(source => source === null);
+  byId('comparison-status').textContent = message || sources.filter(Boolean).length + ' of 2 passages pinned';
+  const columns = sources.map((source, slot) => {
+    const card = make('article', undefined, 'comparison-source');
+    card.append(make('p', 'Passage ' + (slot === 0 ? 'A' : 'B'), 'eyebrow'));
+    if (!source) {
+      card.append(make('p', 'Open a passage in the reader and pin it here.'));
+      return card;
+    }
+    const { passage, work, headings } = source;
+    card.append(make('h3', work.title),
+      make('p', work.author + ' · ' + work.edition + ' · ' + work.language, 'meta'),
+      make('p', passage.locator + ' · ' + passage.id, 'meta'));
+    if (passage.role || passage.structure?.kind || passage.structure?.headingLevel) {
+      card.append(make('p', 'Source classification: ' + [
+        passage.role, passage.structure?.kind,
+        passage.structure?.headingLevel ? 'heading level ' + passage.structure.headingLevel : ''
+      ].filter(Boolean).join(' · '), 'meta'));
+    }
+    if (headings.length) card.append(make('p', 'Recorded heading context: ' + headings.map(heading => heading.text).join(' / '), 'meta'));
+    card.append(make('blockquote', passage.text),
+      make('p', work.sourceType + ' · ' + work.source, 'meta'),
+      make('p', work.rights + ' · ' + work.rightsNotice, 'meta'));
+    if (typeof passage.source?.url === 'string') card.append(make('p', 'Original source: ' + passage.source.url, 'meta'));
+    if (typeof passage.source?.sha256 === 'string') card.append(make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
+    const actions = make('div', undefined, 'passage-navigation');
+    actions.append(button('Open passage ' + (slot === 0 ? 'A' : 'B') + ' in reader', () => showPassage(passage)),
+      button('Unpin ' + (slot === 0 ? 'A' : 'B'), () => {
+        comparison = clearComparisonSlot(comparison, slot);
+        renderComparison();
+        if (byId('comparison-panel').hidden) byId('reader-title').focus();
+        else byId('comparison-title').focus();
+      }));
+    card.append(actions);
+    return card;
+  });
+  byId('comparison-sources').replaceChildren(...columns);
+}
+
+function comparisonControls(passage) {
+  const section = make('div', undefined, 'connection');
+  const status = make('p', undefined, 'meta');
+  status.setAttribute('role', 'status');
+  const actions = make('div', undefined, 'passage-navigation');
+  for (const slot of [0, 1]) {
+    const name = slot === 0 ? 'A' : 'B';
+    actions.append(button('Pin / replace ' + name, () => {
+      try {
+        comparison = pinPassage(corpus, comparison, slot, passage.id);
+        renderComparison('Passage pinned to ' + name);
+        status.textContent = 'Pinned to ' + name + '. Continue reading or view the comparison.';
+      } catch (error) { status.textContent = error.message; }
+    }));
+  }
+  actions.append(button('View comparison', () => {
+    if (comparison.every(id => id === null)) {
+      status.textContent = 'Pin a passage first.';
+      return;
+    }
+    byId('comparison-title').focus();
+  }));
+  section.append(make('h3', 'Compare passages'), make('p', 'Pin original passages from the same or different editions. Pins survive filters and notebook changes for this session.', 'meta'), actions, status);
+  return section;
 }
 
 function showPassage(passage, evidence, mention, review, discardDraft = false) {
@@ -92,7 +162,7 @@ function showPassage(passage, evidence, mention, review, discardDraft = false) {
   back.disabled = !previous;
   forward.disabled = !next;
   navigation.append(back, make('span', position + ' / ' + total, 'meta'), forward);
-  content.push(navigation);
+  content.push(navigation, comparisonControls(passage));
   if (corpus.studyVocabulary && isReviewablePassage(passage)) content.push(reviewEditor(passage, review));
   byId('passage').replaceChildren(...content);
   byId('reader-title').focus();
@@ -542,6 +612,8 @@ function loadCorpus(input, demo = false) {
 function showCorpus(validated, status) {
   if (!confirmReviewReplacement()) throw new Error('Import cancelled; export the private notebook first.');
   corpus = withStudyVocabulary(validated);
+  comparison = emptyComparison();
+  renderComparison();
   notebookRequest++;
   reviews = new Map();
   reviewsDirty = false;

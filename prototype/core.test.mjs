@@ -14,6 +14,8 @@ import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReview
 
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 
+import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources } from './comparison.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -673,4 +675,50 @@ test('edition comparison includes review-only editions even with zero literal me
   const overview = atlasOverview(corpus, reviews, { workId: 'demo' });
   assert.equal(overview.associations.get(record.conceptId), 0);
   assert.equal(overview.concepts.length, corpus.concepts.size);
+});
+
+test('parallel reading preserves exact source records across different editions', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const empty = emptyComparison();
+  const first = pinPassage(corpus, empty, 0, 'literal');
+  const both = pinPassage(corpus, first, 1, 'accent');
+  assert.deepEqual(empty, [null, null]);
+  assert.deepEqual(first, ['literal', null]);
+  assert.deepEqual(both, ['literal', 'accent']);
+  const [a, b] = comparisonSources(corpus, both);
+  assert.equal(a.passage, corpus.passages.get('literal'));
+  assert.equal(b.passage, corpus.passages.get('accent'));
+  assert.equal(a.work, corpus.works.get('demo'));
+  assert.equal(b.work, corpus.works.get('second'));
+  assert.equal(a.passage.text, corpus.passages.get('literal').text);
+  assert.equal(corpus.relationships.size, 0);
+  assert.deepEqual(a.passage.conceptIds, []);
+});
+
+test('comparison replacement and clearing never silently duplicate or reuse missing source IDs', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const both = ['literal', 'accent'];
+  assert.throws(() => pinPassage(corpus, both, 0, 'accent'), /already/);
+  assert.throws(() => pinPassage(corpus, both, 1, 'missing'), /Unknown/);
+  assert.throws(() => pinPassage(corpus, both, 2, 'accent'), /Invalid/);
+  const replaced = pinPassage(corpus, both, 0, 'structural');
+  assert.equal(comparisonSources(corpus, replaced)[0].passage.role, 'contents');
+  assert.deepEqual(clearComparisonSlot(replaced, 1), ['structural', null]);
+  assert.throws(() => comparisonSources(corpus, ['missing', null]), /not in/);
+  assert.deepEqual(comparisonSources(corpus, emptyComparison()), [null, null]);
+});
+
+test('parallel reading retains heading context, source identity and rights without reinterpretation', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const passage = corpus.passages.get('literal');
+  const heading = corpus.passages.get('punctuation');
+  passage.structure = { headings: [heading.id], kind: 'editorial' };
+  passage.source = { url: 'https://example.invalid/synthetic', fileId: 'synthetic-file', sha256: 'a'.repeat(64) };
+  corpus.works.get(passage.workId).rights = 'restricted';
+  const [source] = comparisonSources(corpus, [passage.id, null]);
+  assert.deepEqual(source.headings, [heading]);
+  assert.equal(source.passage.source, passage.source);
+  assert.equal(source.passage.structure.kind, 'editorial');
+  assert.equal(source.work.rights, 'restricted');
+  assert.equal(source.passage.text, passage.text);
 });
