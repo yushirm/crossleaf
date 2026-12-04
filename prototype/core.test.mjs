@@ -16,7 +16,7 @@ import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atl
 
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 
-import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, journeyConcept } from './journeys.mjs';
+import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, journeyConcept, resumeJourneyStep } from './journeys.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -818,4 +818,16 @@ test('journey preview labels preserve the direction of an explicit claim', () =>
   assert.equal(journeyEvidenceLabel(corpus, { conceptId: 'vocabulary-karma', targetConceptId: 'vocabulary-moksha',
     relationshipLabel: 'Synthetic relationship' }), 'Karma → Synthetic relationship → Mokṣa');
   assert.equal(journeyEvidenceLabel(corpus, { passage: corpus.passages.get('literal') }), 'Unreviewed terminology match');
+});
+
+test('journeys resume their own last visited step without creating read marks', () => {
+  const [practice, action] = studyJourneys(withStudyVocabulary(vocabularyFixture()));
+  const positions = new Map([[practice.id, 2]]);
+  assert.equal(resumeJourneyStep(practice, positions), 2);
+  assert.equal(resumeJourneyStep(action, positions), 0);
+  for (const invalid of [-1, 4, 1.5, '2']) {
+    assert.equal(resumeJourneyStep(practice, new Map([[practice.id, invalid]])), 0);
+  }
+  assert.equal(positions.size, 1);
+  assert.throws(() => setStepRead(practice, new Set(), 0, 'false'), /boolean/);
 });

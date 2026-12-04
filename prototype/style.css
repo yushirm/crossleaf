@@ -81,3 +81,5 @@ summary { cursor: pointer; color: var(--forest); }
 .journey-steps { display: grid; gap: .35rem; }
 .journey-steps button[aria-current=step], #graph button[aria-current=true] { border-color: var(--forest); background: var(--wash); }
 .journey-step .passage-navigation { margin: .8rem 0; }
+
+.journey-read-mark[aria-pressed=true] { background: var(--wash); border-color: var(--forest); }

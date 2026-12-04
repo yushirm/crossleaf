@@ -50,6 +50,7 @@ export function journeyEvidence(corpus, reviews, conceptId, { workId = '' } = {}
 
 export function setStepRead(journey, completed, index, read) {
   if (!Number.isInteger(index) || index < 0 || index >= journey.steps.length) throw new Error('Unknown study step');
+  if (typeof read !== 'boolean') throw new Error('Read mark must be boolean');
   const next = new Set(completed);
   if (read) next.add(index);
   else next.delete(index);
@@ -73,4 +74,9 @@ export function journeyEvidenceLabel(corpus, record) {
   }
   return record.conceptId === undefined ? 'Unreviewed terminology match' :
     'Local association: ' + corpus.concepts.get(record.conceptId).label;
+}
+
+export function resumeJourneyStep(journey, lastSteps) {
+  const index = lastSteps.get(journey.id);
+  return Number.isInteger(index) && index >= 0 && index < journey.steps.length ? index : 0;
 }
