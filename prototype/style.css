@@ -64,3 +64,14 @@ summary { cursor: pointer; color: var(--forest); }
 .atlas-node { min-width: 0; min-height: 3rem; background: #fffcf3; border: 1px solid var(--forest); text-align: center; }
 .atlas-node-meta { display: block; font-size: .75rem; color: var(--forest); }
 .edition-evidence li button[aria-current=true] { border: 2px solid var(--forest); background: var(--wash); }
+
+/* Parallel reading uses the full desk width rather than squeezing quotations into the index. */
+.comparison-panel { padding: 1.2rem 0; border-bottom: 3px double var(--forest); }
+.comparison-sources { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.5rem; }
+.comparison-source { min-width: 0; border-top: 1px solid var(--line); padding: .8rem 0; overflow-wrap: anywhere; }
+.comparison-source > h3 { font-size: 1.3rem; font-weight: normal; }
+.comparison-source blockquote { font-size: 1.05rem; }
+@media (max-width: 650px) { .comparison-sources { grid-template-columns: 1fr; gap: .75rem; } }
+
+#comparison-summary { font-size: 1.15rem; font-weight: bold; padding: .45rem 0; }
+#comparison-summary:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }

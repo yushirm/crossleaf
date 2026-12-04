@@ -18,6 +18,8 @@ To record a local concept association, open a passage, expand **Review an associ
 
 Source-only imports open the vocabulary atlas. Its layout includes isolated concepts, with lines only for explicit private relationships in the active edition filter. Select a concept and expand Compare editions for separate literal-match, local association and local relationship counts; choose an edition to filter the index and explorer. Open reader passages and drafts remain intact, with an explicit notice if outside the filter. The atlas uses a keyboard-accessible catalogue on narrower screens, with the same directional relationship list. See [atlas exploration](../docs/atlas-exploration.md).
 
+For parallel reading, open any passage and choose Pin / replace A or B, then open another passage from the same or a different edition and pin the other slot. Use View comparison to open the collapsible reading spread, with each extracted text alongside its own source details. The reader shows the current pinned passages without requiring the spread to stay open. Pins are session-only, retained across filters and notebook changes, and cleared when a new corpus is successfully imported. See [comparative study](../docs/comparative-study.md).
+
 Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
 ```sh
