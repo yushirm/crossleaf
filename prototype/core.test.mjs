@@ -18,7 +18,7 @@ import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, co
 
 import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, journeyConcept, resumeJourneyStep } from './journeys.mjs';
 
-import { questionTerms, inquiryConcepts, retrieveInquiry, INQUIRY_RESULT_LIMIT } from './inquiry.mjs';
+import { questionTerms, inquiryConcepts, retrieveInquiry, INQUIRY_RESULT_LIMIT, inquiryDraftStatus, inquiryPreview } from './inquiry.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -923,4 +923,25 @@ test('multi-concept expansion keeps an exact independent span for each concept a
     assert.equal(row.quote, row.spans[0].quote);
   }
   assert.equal(result.expansionCount, 4);
+});
+
+test('inquiry drafts distinguish edited questions from submitted results', () => {
+  assert.equal(inquiryDraftStatus('Karma', undefined), '');
+  assert.equal(inquiryDraftStatus(' Karma ', 'Karma'), '');
+  assert.match(inquiryDraftStatus('Moksha', 'Karma'), /last submitted/);
+  assert.match(inquiryDraftStatus('', 'Karma'), /last submitted/);
+});
+
+test('inquiry previews truncate at Unicode code point boundaries without altering source spans', () => {
+  const before = '😀'.repeat(60);
+  const quote = '𐐀'.repeat(161);
+  const after = '😀'.repeat(95);
+  const passage = { text: before + quote + after };
+  const span = { start: before.length, end: before.length + quote.length, quote };
+  assert.deepEqual(inquiryPreview(passage, span), {
+    before: '…' + '😀'.repeat(55), quote: '𐐀'.repeat(160), after: '…'
+  });
+  assert.equal(passage.text.slice(span.start, span.end), quote);
+  const short = { start: before.length, end: before.length + 2, quote: '𐐀' };
+  assert.equal(inquiryPreview(passage, short).after, '𐐀'.repeat(90) + '…');
 });

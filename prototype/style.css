@@ -88,3 +88,6 @@ summary { cursor: pointer; color: var(--forest); }
 .inquiry-form textarea { display: block; width: 100%; padding: .65rem; font: inherit; color: var(--ink); background: #fffcf3; border: 1px solid var(--forest); resize: vertical; }
 .inquiry-form textarea:focus-visible, .inquiry-results h3:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
 .inquiry-results { border-top: 3px double var(--forest); padding-top: .6rem; overflow-wrap: anywhere; }
+
+.inquiry-evidence summary { font-weight: bold; padding: .35rem 0; }
+.inquiry-evidence li > button + button { margin-top: .25rem; }

@@ -104,3 +104,21 @@ export function retrieveInquiry(corpus, reviews, question, { workId = '' } = {})
     expansionCount: expanded.size, expanded: expansionRows.slice(0, INQUIRY_RESULT_LIMIT),
     reviewCount: localReviews.length, localReviews: localReviews.slice(0, INQUIRY_RESULT_LIMIT) };
 }
+
+export function inquiryDraftStatus(draft, submitted) {
+  if (submitted === undefined) return '';
+  return draft.trim() === submitted ? '' : 'Question edited. Displayed results are for the last submitted question.';
+}
+
+// Use Unicode code points for preview boundaries, keeping the original offsets
+// intact for the source inspector. Do not render half a surrogate pair.
+export function inquiryPreview(passage, span) {
+  const before = Array.from(passage.text.slice(0, span.start));
+  const quote = Array.from(span.quote);
+  const after = Array.from(passage.text.slice(span.end));
+  return {
+    before: (before.length > 55 ? '…' : '') + before.slice(-55).join(''),
+    quote: quote.slice(0, 160).join(''),
+    after: quote.length > 160 ? '…' : after.slice(0, 90).join('') + (after.length > 90 ? '…' : '')
+  };
+}

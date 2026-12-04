@@ -4,7 +4,7 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, resumeJourneyStep } from './journeys.mjs';
-import { retrieveInquiry, QUESTION_LIMIT, INQUIRY_RESULT_LIMIT } from './inquiry.mjs';
+import { retrieveInquiry, QUESTION_LIMIT, INQUIRY_RESULT_LIMIT, inquiryDraftStatus, inquiryPreview } from './inquiry.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -449,6 +449,16 @@ function showInquiry(focus = true) {
   label.htmlFor = question.id;
   const submit = make('button', 'Find source material');
   submit.type = 'submit';
+  const draftStatus = make('p', inquiryDraftStatus(inquiryDraft, inquiryQuestion), 'meta');
+  draftStatus.setAttribute('role', 'status');
+  const clear = button('Clear question', () => {
+    inquiryDraft = '';
+    inquiryQuestion = undefined;
+    question.value = '';
+    draftStatus.textContent = '';
+    results.replaceChildren();
+    question.focus();
+  });
   const results = make('section', undefined, 'inquiry-results');
   results.setAttribute('aria-label', 'Inquiry results');
   function run(moveFocus = false) {
@@ -473,7 +483,7 @@ function showInquiry(focus = true) {
         : 'No answer generated. These candidates may help investigate the question, but even exact word matches and local reviews do not establish that a source answers it.', 'unreviewed');
     status.setAttribute('role', 'status');
     results.append(status, make('p', 'Search terms: ' + (retrieved.terms.join(' · ') || 'None') +
-      ' · ' + retrieved.scanned.toLocaleString() + ' eligible passages searched. Labelled contents and publication matter are excluded.', 'meta'));
+      ' · ' + retrieved.scanned.toLocaleString() + ' eligible passages searched for text matches. Labelled contents and publication matter are excluded.', 'meta'));
     if (byId('work-filter').value) results.append(button('Search all editions', () => {
       byId('work-filter').value = '';
       updateReaderScope();
@@ -491,8 +501,11 @@ function showInquiry(focus = true) {
       results.append(concepts, make('p', 'Editorial aliases and glosses expand discovery, not philosophical equivalence.', 'meta'));
     }
     function evidenceList(title, count, records, detail, openRecord) {
-      results.append(make('h3', title), make('p', 'Showing ' + records.length + ' of ' + count +
+      const group = make('details', undefined, 'connection inquiry-evidence');
+      group.open = title.startsWith('Passage text matches') || records.length > 0;
+      group.append(make('summary', title + ' · ' + count), make('p', 'Showing ' + records.length + ' of ' + count +
         (count > INQUIRY_RESULT_LIMIT ? ' · refine the question or edition to narrow the results' : ''), 'meta'));
+      if (!records.length) { results.append(group); return; }
       const list = make('ul');
       for (const record of records) {
         const passage = record.passage || corpus.passages.get(record.passageId);
@@ -501,16 +514,18 @@ function showInquiry(focus = true) {
         const open = button(work.title + ' · ' + work.edition + ' · ' + passage.locator, () => openRecord(record, passage));
         open.append(make('span', detail(record), 'meta'));
         const preview = make('span', undefined, 'result-preview');
-        const start = Math.max(0, record.start - 55);
-        const end = Math.min(passage.text.length, record.end + 90);
-        preview.append(document.createTextNode((start ? '…' : '') + passage.text.slice(start, record.start)),
-          make('mark', record.quote.slice(0, 160)), document.createTextNode(record.quote.length > 160 ? '…' :
-            passage.text.slice(record.end, end) + (end < passage.text.length ? '…' : '')));
+        const snippet = inquiryPreview(passage, record);
+        preview.append(document.createTextNode(snippet.before), make('mark', snippet.quote), document.createTextNode(snippet.after));
         open.append(preview);
         item.append(open);
+        // Each additional concept has its own inspectable exact source span.
+        for (const span of (record.spans || []).slice(1)) {
+          item.append(button('Inspect ' + corpus.concepts.get(span.conceptId).label + ' match', () => showPassage(passage, undefined, span)));
+        }
         list.append(item);
       }
-      results.append(list);
+      group.append(list);
+      results.append(group);
     }
     evidenceList('Passage text matches (' + retrieved.fullMatches + ' match all search terms)', retrieved.lexicalCount,
       retrieved.lexical, record => 'Unreviewed · matched ' + record.matchedTerms.length + '/' + retrieved.terms.length +
@@ -524,14 +539,20 @@ function showInquiry(focus = true) {
     results.append(make('p', 'These lists may overlap. Review labels are user assessments, not independent scholarly verification. Open a passage to inspect its full text, attribution and surrounding context.', 'meta'));
     if (moveFocus) heading.focus();
   }
-  question.addEventListener('input', () => { inquiryDraft = question.value; });
+  question.addEventListener('input', () => {
+    inquiryDraft = question.value;
+    draftStatus.textContent = inquiryDraftStatus(inquiryDraft, inquiryQuestion);
+  });
   form.addEventListener('submit', event => {
     event.preventDefault();
     inquiryDraft = question.value;
     inquiryQuestion = inquiryDraft.trim();
+    draftStatus.textContent = '';
     run(true);
   });
-  form.append(label, question, submit);
+  const actions = make('div', undefined, 'passage-navigation');
+  actions.append(submit, clear);
+  form.append(label, question, actions, draftStatus);
   graph.replaceChildren(make('h3', 'Inquiry desk'),
     make('p', 'Search the open library with your own question. No AI, generated answers or network request. Word matching cannot interpret negation, compare doctrines or establish an answer.', 'meta'), form, results);
   run();
