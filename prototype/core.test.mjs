@@ -14,7 +14,7 @@ import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReview
 
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 
-import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources } from './comparison.mjs';
+import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -736,4 +736,13 @@ test('comparison rejects malformed selections and displays only recognised scala
   assert.deepEqual(comparisonSources(corpus, ['literal', null])[0].locations, []);
   passage.structure = { headings: ['missing'] };
   assert.throws(() => comparisonSources(corpus, ['literal', null]), /heading context/);
+});
+
+test('slot labels reflect current pins after replacement and removal without copying claims', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const slots = pinPassage(corpus, emptyComparison(), 1, 'accent');
+  assert.equal(comparisonSlotLabel(corpus, slots, 0), 'A: Empty');
+  assert.match(comparisonSlotLabel(corpus, slots, 1), /^B: Karma Yoga title only · seven$/);
+  assert.equal(comparisonSlotLabel(corpus, clearComparisonSlot(slots, 1), 1), 'B: Empty');
+  assert.match(comparisonSlotLabel(corpus, pinPassage(corpus, slots, 1, 'joined'), 1), / · six$/);
 });

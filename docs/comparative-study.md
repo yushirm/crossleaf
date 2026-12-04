@@ -1,6 +1,6 @@
 # Comparative study: parallel reading
 
-Open a passage from search, a vocabulary mention, or a relationship record. In the reader, choose Pin / replace A. Navigate to another passage, optionally change the edition filter, and choose Pin / replace B. View comparison moves focus to a full-width parallel reading section. Narrow screens stack the two passages in order.
+Open a passage from search, a vocabulary mention, or a relationship record. In the reader, choose Pin / replace A. Navigate to another passage, optionally change the edition filter, and choose Pin / replace B. View comparison opens the collapsible full-width parallel reading section and moves focus to its heading. The reader shows the current contents of both slots; pinning keeps the comparison collapsed so long passages do not crowd the desk. Narrow screens stack the two passages in order.
 
 Each slot resolves its passage ID against the current corpus and displays the unchanged extracted text, edition, author, language, locator, stable passage ID, available heading context, structural labels, source and rights details, including available file ID, archive member, page and block. Missing classification is explicitly marked as unverified; unrecognised optional metadata is not coerced into display text. Open either passage in the normal reader to inspect adjacent context or review it. These are original extracted blocks, not verified transcriptions or an alignment of translations.
 

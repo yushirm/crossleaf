@@ -46,3 +46,10 @@ export function sourceLocations(passage) {
   }
   return locations;
 }
+
+export function comparisonSlotLabel(corpus, slots, slot) {
+  if (slot !== 0 && slot !== 1) throw new Error('Invalid comparison slot');
+  const source = comparisonSources(corpus, slots)[slot];
+  const name = slot === 0 ? 'A' : 'B';
+  return name + ': ' + (source ? source.work.title + ' · ' + source.passage.locator : 'Empty');
+}

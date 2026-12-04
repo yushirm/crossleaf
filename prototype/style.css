@@ -72,3 +72,6 @@ summary { cursor: pointer; color: var(--forest); }
 .comparison-source > h3 { font-size: 1.3rem; font-weight: normal; }
 .comparison-source blockquote { font-size: 1.05rem; }
 @media (max-width: 650px) { .comparison-sources { grid-template-columns: 1fr; gap: .75rem; } }
+
+#comparison-summary { font-size: 1.15rem; font-weight: bold; padding: .45rem 0; }
+#comparison-summary:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
