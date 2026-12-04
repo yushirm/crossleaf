@@ -4,12 +4,18 @@ on:
     paths:
       - 'prototype/**'
       - 'scripts/**'
+      - 'cloudflare/**'
+      - 'wrangler.jsonc'
+      - 'tests/remote_content.test.mjs'
       - '.github/workflows/prototype.yml'
   push:
     branches: [main]
     paths:
       - 'prototype/**'
       - 'scripts/**'
+      - 'cloudflare/**'
+      - 'wrangler.jsonc'
+      - 'tests/remote_content.test.mjs'
       - '.github/workflows/prototype.yml'
 permissions:
   contents: read
@@ -25,7 +31,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: node --check prototype/app.mjs
-      - run: node --test prototype/core.test.mjs
+      - run: node --test prototype/core.test.mjs tests/remote_content.test.mjs
   browser:
     runs-on: ubuntu-latest
     defaults:

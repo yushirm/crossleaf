@@ -3,7 +3,7 @@ import { expect, test as base } from '@playwright/test';
 import { repeatedText } from './synthetic.mjs';
 
 const assets = new Set(['/', '/style.css', '/demo.json', ...[
-  'app', 'core', 'vocabulary', 'atlas', 'comparison', 'journeys', 'inquiry', 'reviews'
+  'app', 'core', 'vocabulary', 'atlas', 'comparison', 'journeys', 'inquiry', 'reviews', 'remote-content', 'release-format'
 ].map(name => `/${name}.mjs`)]);
 
 export const test = base.extend({

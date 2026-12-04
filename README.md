@@ -63,6 +63,8 @@ Start the Study Desk as above, choose **Open compiled library folder**, and sele
 
 The standard compiler supports English EPUB and HTML. An optional PDF text-layer extractor can be installed separately; see the [compiler guide](docs/sivananda-compiler.md). Extraction quality still needs checking against publisher originals.
 
+The [remote content pilot](docs/remote-content-handover.md) delivers a checksum-verified synthetic library to authorised pilot readers. It uses the same Study Desk and preserves the local import workflow. See the [hosting eligibility report](docs/remote-content-rights.md) for publisher rights.
+
 ## How it works
 
 ```mermaid

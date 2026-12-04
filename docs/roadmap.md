@@ -23,6 +23,8 @@ First knowledge-layer increment: [study vocabulary and literal discovery](study-
 
 The [browser QA handover](browser-qa.md) records the synthetic workflow checks, two reproduced regressions, retrieval benchmark and local-only release checklist. Representative publisher-original checks and measured real-library relevance and latency remain the next gates. Keep the dependency-free runtime and in-memory retrieval while gathering those measurements. Keep the original text separate from derived indexes.
 
+The [remote content pilot](remote-content-handover.md) adds private R2 archives and versioned, checksum-verified reader releases behind a Worker, with public static hosting for the Study Desk. The pilot exercises the remote path with original synthetic content. [Edition eligibility](remote-content-rights.md) clears zero publisher editions for hosting. A publisher-backed release requires edition- and artifact-specific permissions, explicit operator approval, and representative source and release validation.
+
 Acceptance checks:
 - No dangling source or concept references; all published relationship evidence resolves to exact source spans.
 - A relationship whose cited passage opens correctly but does not support the claimed connection is excluded from the map or clearly labelled as an unreviewed inference, never an established teaching. Test this with a passage that mentions two concepts without asserting the proposed relationship.

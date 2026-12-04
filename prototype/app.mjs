@@ -1,4 +1,5 @@
 import { validateCorpus, searchCorpus, structuralRole, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
+import { loadRemoteContent } from './remote-content.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
@@ -1046,6 +1047,25 @@ byId('import').addEventListener('change', async event => {
     if (!signal.aborted) loadCorpus(parsed);
   } catch (error) {
     if (!signal.aborted) byId('error').textContent = 'Import failed; previous corpus unchanged. ' + error.message;
+  }
+});
+byId('open-remote').addEventListener('submit', async event => {
+  event.preventDefault();
+  const signal = beginImport();
+  const key = byId('remote-key').value.trim();
+  byId('remote-key').value = '';
+  byId('error').textContent = '';
+  byId('progress').textContent = 'Verifying remote library packs…';
+  try {
+    const { corpus: validated, release, collection } = await loadRemoteContent(key, { signal });
+    if (!signal.aborted) {
+      const label = collection === 'synthetic' ? 'Synthetic remote pilot' : 'Authorised remote library';
+      showCorpus(validated, label + ' · release ' + release.slice(0, 12) + ' · ' + validated.works.size + ' editions.');
+    }
+  } catch (error) {
+    if (!signal.aborted) byId('error').textContent = 'Remote library import failed. ' + error.message;
+  } finally {
+    if (!signal.aborted) byId('progress').textContent = '';
   }
 });
 try {
