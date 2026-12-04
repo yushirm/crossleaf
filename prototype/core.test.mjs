@@ -12,6 +12,8 @@ import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 
 import { makeReview, sourceSelection, reviewKey, reviewNotebook, serializeReviewNotebook, readReviewNotebook, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT } from './reviews.mjs';
 
+import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -597,4 +599,78 @@ test('private graph groups repeated neighbours without collapsing evidence or re
   assert.deepEqual(relationshipNeighbours(incoming), [{ from: targetConceptId, to: conceptId, evidenceCount: 1 }]);
   assert.equal(reviews.size, 4);
   assert.equal(relationshipNeighbours(reviewedConnections(corpus, reviews, conceptId, { workId: 'second' }).outgoing)[0].evidenceCount, 1);
+});
+
+
+test('atlas has all vocabulary entries, including isolated concepts, with no implied edges', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const overview = atlasOverview(corpus, new Map());
+  assert.equal(overview.concepts.length, 14);
+  assert.equal(overview.pairs.length, 0);
+  assert.equal(overview.associations.get('vocabulary-moksha'), 0);
+  assert.equal(new Set(overview.concepts.map(concept => concept.id)).size, 14);
+  assert.deepEqual(atlasGuides(overview.pairs, new Map(), 400), []);
+});
+
+test('edition comparison separates literal mentions, associations and directional records', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const conceptId = 'vocabulary-karma-yoga';
+  const targetConceptId = 'vocabulary-vairagya';
+  const draft = { conceptId, passageId: 'literal', start: 0, end: 5, note: 'Synthetic rationale.', checkedOriginal: true };
+  const records = await Promise.all([
+    makeReview(corpus, { ...draft, passageId: 'metadata' }),
+    makeReview(corpus, { ...draft, targetConceptId, relationshipLabel: 'Synthetic relationship' }),
+    makeReview(corpus, { ...draft, conceptId: targetConceptId, targetConceptId: conceptId, relationshipLabel: 'Synthetic reverse', passageId: 'accent' })
+  ]);
+  const reviews = new Map(records.map(row => [reviewKey(row.conceptId, row.passageId, row.targetConceptId), row]));
+  const overview = atlasOverview(corpus, reviews);
+  assert.equal(overview.associations.get(conceptId), 1);
+  assert.equal(overview.pairs.length, 2);
+  assert.equal(overview.pairs[0].records[0], records[1]);
+  assert.equal(atlasOverview(corpus, reviews, { workId: 'second' }).pairs[0].from, targetConceptId);
+  const rows = editionEvidence(corpus, reviews, conceptId);
+  assert.deepEqual(rows.map(row => [row.work.id, row.mentions, row.associations, row.relationships]), [
+    ['second', 2, 1, 1], ['demo', 1, 0, 1]
+  ]);
+  assert.equal(editionEvidence(corpus, reviews, conceptId, { includeStructural: true }).find(row => row.work.id === 'demo').mentions, 2);
+  assert.equal(corpus.relationships.size, 0);
+  assert.equal(editionEvidence(corpus, new Map(), 'vocabulary-abhyasa').length, 0);
+});
+
+test('atlas guides use rendered bounds and deduplicate reciprocal directions without losing records', () => {
+  const bounds = new Map([
+    ['left', { left: 0, right: 180, top: 0, bottom: 80 }],
+    ['right', { left: 220, right: 400, top: 90, bottom: 150 }],
+    ['lower', { left: 0, right: 180, top: 160, bottom: 220 }]
+  ]);
+  const pairs = [{ from: 'left', to: 'right' }, { from: 'right', to: 'left' },
+    { from: 'left', to: 'lower' }, { from: 'left', to: 'missing' }];
+  assert.deepEqual(atlasGuides(pairs, bounds, 400), [
+    'M 180 40 C 200 40, 200 120, 220 120',
+    'M 180 40 C 200 40, 200 190, 180 190'
+  ]);
+  assert.equal(pairs.length, 4);
+});
+
+test('edition scope distinguishes the open reader from the filtered explorer', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.deepEqual(editionScope(corpus, '', 'demo'), { label: 'All editions', readerOutsideFilter: false });
+  assert.equal(editionScope(corpus, 'second', 'demo').readerOutsideFilter, true);
+  assert.match(editionScope(corpus, 'second', 'demo').label, /Karma Yoga title only/);
+  assert.equal(editionScope(corpus, 'second', 'second').readerOutsideFilter, false);
+  assert.equal(editionScope(corpus, 'second', undefined).readerOutsideFilter, false);
+});
+
+test('edition comparison includes review-only editions even with zero literal mentions', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const record = await makeReview(corpus, {
+    conceptId: 'vocabulary-abhyasa', passageId: 'metadata', start: 0, end: 5,
+    note: 'Synthetic review-only example.', checkedOriginal: true
+  });
+  const reviews = new Map([[reviewKey(record.conceptId, record.passageId), record]]);
+  assert.deepEqual(editionEvidence(corpus, reviews, record.conceptId)
+    .map(row => [row.work.id, row.mentions, row.associations, row.relationships]), [['second', 0, 1, 0]]);
+  const overview = atlasOverview(corpus, reviews, { workId: 'demo' });
+  assert.equal(overview.associations.get(record.conceptId), 0);
+  assert.equal(overview.concepts.length, corpus.concepts.size);
 });
