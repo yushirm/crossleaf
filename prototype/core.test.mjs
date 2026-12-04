@@ -713,12 +713,27 @@ test('parallel reading retains heading context, source identity and rights witho
   const passage = corpus.passages.get('literal');
   const heading = corpus.passages.get('punctuation');
   passage.structure = { headings: [heading.id], kind: 'editorial' };
-  passage.source = { url: 'https://example.invalid/synthetic', fileId: 'synthetic-file', sha256: 'a'.repeat(64) };
+  passage.source = { url: 'https://example.invalid/synthetic', fileId: 'synthetic-file', member: 'chapter.xhtml', page: 2, block: 3, sha256: 'a'.repeat(64) };
   corpus.works.get(passage.workId).rights = 'restricted';
   const [source] = comparisonSources(corpus, [passage.id, null]);
   assert.deepEqual(source.headings, [heading]);
   assert.equal(source.passage.source, passage.source);
+  assert.deepEqual(source.locations, [['File ID', 'synthetic-file'], ['Archive member', 'chapter.xhtml'], ['Page', '2'], ['Block', '3']]);
   assert.equal(source.passage.structure.kind, 'editorial');
   assert.equal(source.work.rights, 'restricted');
   assert.equal(source.passage.text, passage.text);
+});
+
+test('comparison rejects malformed selections and displays only recognised scalar source locations', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  for (const slots of [[], ['literal'], ['literal', 'literal'], [undefined, null], [null, null, null], Array(2)]) {
+    assert.throws(() => comparisonSources(corpus, slots), /Invalid comparison selection/);
+    assert.throws(() => pinPassage(corpus, slots, 0, 'literal'), /Invalid comparison selection/);
+    assert.throws(() => clearComparisonSlot(slots, 1), /Invalid comparison selection/);
+  }
+  const passage = corpus.passages.get('literal');
+  passage.source = { fileId: { toString: 'not callable' }, member: ['unexpected'], page: -1, block: 0 };
+  assert.deepEqual(comparisonSources(corpus, ['literal', null])[0].locations, []);
+  passage.structure = { headings: ['missing'] };
+  assert.throws(() => comparisonSources(corpus, ['literal', null]), /heading context/);
 });

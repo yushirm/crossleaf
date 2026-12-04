@@ -69,7 +69,7 @@ function renderComparison(message = '') {
       card.append(make('p', 'Open a passage in the reader and pin it here.'));
       return card;
     }
-    const { passage, work, headings } = source;
+    const { passage, work, headings, locations } = source;
     card.append(make('h3', work.title),
       make('p', work.author + ' · ' + work.edition + ' · ' + work.language, 'meta'),
       make('p', passage.locator + ' · ' + passage.id, 'meta'));
@@ -79,12 +79,14 @@ function renderComparison(message = '') {
         passage.structure?.headingLevel ? 'heading level ' + passage.structure.headingLevel : ''
       ].filter(Boolean).join(' · '), 'meta'));
     }
+    else card.append(make('p', 'No structural classification recorded; not verified teaching.', 'meta'));
     if (headings.length) card.append(make('p', 'Recorded heading context: ' + headings.map(heading => heading.text).join(' / '), 'meta'));
     card.append(make('blockquote', passage.text),
       make('p', work.sourceType + ' · ' + work.source, 'meta'),
       make('p', work.rights + ' · ' + work.rightsNotice, 'meta'));
     if (typeof passage.source?.url === 'string') card.append(make('p', 'Original source: ' + passage.source.url, 'meta'));
     if (typeof passage.source?.sha256 === 'string') card.append(make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
+    for (const [label, value] of locations) card.append(make('p', label + ': ' + value, 'meta'));
     const actions = make('div', undefined, 'passage-navigation');
     actions.append(button('Open passage ' + (slot === 0 ? 'A' : 'B') + ' in reader', () => showPassage(passage)),
       button('Unpin ' + (slot === 0 ? 'A' : 'B'), () => {
