@@ -1,6 +1,6 @@
 // Editorial search vocabulary, not a claim about doctrine or a reviewed ontology.
 // See docs/study-vocabulary.md for selection sources and limitations.
-import { normalise, normaliseVocabulary } from './core.mjs';
+import { normalise, normaliseVocabulary, structuralRole } from './core.mjs';
 
 const entries = [
   ['abhyasa', 'Abhyāsa', 'Sustained practice', ['अभ्यास']],
@@ -67,5 +67,5 @@ export function vocabularyMentions(corpus, id, { workId = '', includeStructural 
     cache.set(id, matches);
   }
   return cache.get(id).filter(({ passage }) =>
-    (!workId || passage.workId === workId) && (includeStructural || !passage.role));
+    (!workId || passage.workId === workId) && (includeStructural || !structuralRole(passage)));
 }
