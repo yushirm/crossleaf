@@ -21,9 +21,24 @@ Cross-edition search is merged. Keep the existing compiler, defer broad OCR and 
 
 First knowledge-layer increment: [study vocabulary and literal discovery](study-vocabulary.md) adds 14 editorial search entries and exact source-span candidates for source-only imports. This is not a reviewed ontology; no relationships are generated. A [private review notebook](private-reviews.md) adds the ability to record user-reviewed concept associations with exact source spans, rationale, original-check attestation and source fingerprints. The notebook supports separately attested, directional relationships with source fingerprints for both concepts, a focused local map and evidence inspection. Association-only version-1 notebooks remain compatible. The [vocabulary atlas](atlas-exploration.md) adds whole-vocabulary navigation and cross-edition evidence counts, without automatic edges or corpus changes. The [parallel reading view](comparative-study.md) adds two independently pinned source passages for cross-edition study without generated interpretation. [Guided study journeys](guided-study.md) add editorial reading questions, scoped source discovery and reversible session-only read marks. The [local inquiry desk](local-inquiry.md) adds question-driven deterministic retrieval with exact source spans, explicit vocabulary expansion and abstention from generated conclusions. Verify representative real matches and the local review workflow before treating any recorded claims as reviewed atlas evidence; no actual relationships have been independently reviewed yet.
 
-The [browser QA handover](browser-qa.md) records the synthetic workflow checks, reproduced regressions, retrieval benchmark and local-only release checklist. The local inquiry ranking uses exact topics, nearby context and term frequency in the active edition scope. The private-library comparison measured retrieval before and after on a fixed set of questions with held-out cases. Independent assessment of passage-level relevance and PDF visual reading order remain release gates. Keep the dependency-free runtime and in-memory retrieval while gathering those judgments. Keep the original text separate from derived indexes.
+The [browser QA handover](browser-qa.md) records the synthetic workflow checks, reproduced regressions, retrieval benchmark and local-only release checklist. Keep the dependency-free runtime and in-memory retrieval. Keep the original text separate from derived indexes.
 
 The [remote content pilot](remote-content-handover.md) adds private R2 archives and versioned, checksum-verified reader releases behind a Worker, with public static hosting for the Study Desk. The pilot exercises the remote path with original synthetic content. [Edition eligibility](remote-content-rights.md) clears zero publisher editions for hosting. A publisher-backed release requires edition- and artifact-specific permissions, explicit operator approval, and representative source and release validation.
+
+### Local inquiry ranking evaluation
+
+The [local inquiry desk](local-inquiry.md) ranks exact topics, nearby context and rarer words in the active edition scope. A before-and-after evaluation on the same local snapshot of 48 editions and 46,757 passages used 52 questions and 67 query-and-scope cases. All ten negative controls passed, and result statuses, candidate counts and full-term-match counts were preserved across all 67 cases.
+
+| Held-out top-ten measure | Before | After |
+|---|---:|---:|
+| Full-library lexical entries without a topic marker | 47 / 210 | 0 / 210 |
+| Full-library lexical entries with a context anchor | 119 / 210 | 177 / 210 |
+| Full-library vocabulary entries with a context anchor | 72 / 190 | 157 / 190 |
+| Single-edition lexical entries without a topic marker | 32 / 80 | 9 / 80 |
+
+The full-library rows cover 22 held-out questions and the single-edition row covers eight. The marker and context rules were fixed before tuning. One misleading relationship question still returned no context anchor in either top-ten list. Independent assessment of passage-level support remains a release gate.
+
+In nine paired offline Edge cases, full-library repeat p95 decreased from 934 to 393 ms. Single-edition repeat p95 decreased from 30 to 18 ms, and its median first lookup increased from 326 to 339 ms. The frozen cases, private reference labels, before-and-after rankings and raw timings stay in the ignored local regression baseline. PDF visual reading order is the next source-validation task.
 
 Acceptance checks:
 - No dangling source or concept references; all published relationship evidence resolves to exact source spans.

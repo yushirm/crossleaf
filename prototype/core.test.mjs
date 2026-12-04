@@ -915,6 +915,19 @@ test('inquiry weights less common content terms and keeps negation out of rankin
   assert.deepEqual(result.lexical.at(-1).matchedTerms, ['common', 'never']);
 });
 
+test('inquiry prefers body text over an equally ranked heading and preserves body order', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  corpus.passages.clear();
+  for (const id of ['heading', 'first', 'second']) {
+    const structure = id === 'heading' ? { headingLevel: 2 } : {};
+    corpus.passages.set(id, { id, workId: 'demo', locator: id, text: 'Vairāgya', conceptIds: [], structure });
+  }
+  const result = retrieveInquiry(corpus, new Map(), 'vairagya');
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['first', 'second', 'heading']);
+  assert.deepEqual(result.expanded.map(row => row.passage.id), ['first', 'second', 'heading']);
+  assert.equal(result.fullMatches, 3);
+});
+
 test('inquiry abstains with no terms or matches and keeps private reviews separate', async () => {
   const corpus = withStudyVocabulary(vocabularyFixture());
   assert.equal(retrieveInquiry(corpus, new Map(), 'What is it?').status, 'no-terms');
