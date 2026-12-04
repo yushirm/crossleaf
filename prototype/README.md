@@ -20,6 +20,8 @@ Source-only imports open the vocabulary atlas. Its layout includes isolated conc
 
 For parallel reading, open any passage and choose Pin / replace A or B, then open another passage from the same or a different edition and pin the other slot. Use View comparison to open the collapsible reading spread, with each extracted text alongside its own source details. The reader shows the current pinned passages without requiring the spread to stay open. Pins are session-only, retained across filters and notebook changes, and cleared when a new corpus is successfully imported. See [comparative study](../docs/comparative-study.md).
 
+Choose **Reading journeys** to follow one of three editorial question sequences through the built-in vocabulary. Each step offers scoped source candidates and separately listed local reviews, with optional reversible read marks. Return to the atlas, compare passages or review exact evidence in the reader. Journey progress is session-only and resets on corpus replacement; it is not a measure of learning or spiritual attainment. See [guided study](../docs/guided-study.md).
+
 Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
 ```sh

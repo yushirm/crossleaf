@@ -75,3 +75,9 @@ summary { cursor: pointer; color: var(--forest); }
 
 #comparison-summary { font-size: 1.15rem; font-weight: bold; padding: .45rem 0; }
 #comparison-summary:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+
+.journey-step { border-top: 3px double var(--forest); padding-top: .8rem; margin-top: 1rem; }
+.journey-step h3:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+.journey-steps { display: grid; gap: .35rem; }
+.journey-steps button[aria-current=step], #graph button[aria-current=true] { border-color: var(--forest); background: var(--wash); }
+.journey-step .passage-navigation { margin: .8rem 0; }

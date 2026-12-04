@@ -16,6 +16,8 @@ import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atl
 
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 
+import { studyJourneys, journeyEvidence, setStepRead } from './journeys.mjs';
+
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
 test('optional passage structure rejects dangling headings and non-string lines', () => {
@@ -745,4 +747,56 @@ test('slot labels reflect current pins after replacement and removal without cop
   assert.match(comparisonSlotLabel(corpus, slots, 1), /^B: Karma Yoga title only · seven$/);
   assert.equal(comparisonSlotLabel(corpus, clearComparisonSlot(slots, 1), 1), 'B: Empty');
   assert.match(comparisonSlotLabel(corpus, pinPassage(corpus, slots, 1, 'joined'), 1), / · six$/);
+});
+
+
+test('editorial journeys resolve vocabulary IDs without introducing corpus claims', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const journeys = studyJourneys(corpus);
+  assert.equal(journeys.length, 3);
+  for (const journey of journeys) {
+    assert.equal(journey.steps.length, 4);
+    assert.equal(new Set(journey.steps.map(step => step.conceptId)).size, 4);
+    for (const step of journey.steps) {
+      assert(corpus.concepts.has(step.conceptId));
+      assert(step.prompt.length > 0);
+    }
+  }
+  assert.equal(corpus.relationships.size, 0);
+  assert.deepEqual(studyJourneys(validateCorpus(copy())), []);
+  assert.notEqual(studyJourneys(corpus)[0].steps, journeys[0].steps);
+});
+
+test('journey progress is explicit, reversible, and scoped to a journey', () => {
+  const [journey] = studyJourneys(withStudyVocabulary(vocabularyFixture()));
+  const initial = new Set();
+  const read = setStepRead(journey, initial, 2, true);
+  assert.deepEqual([...initial], []);
+  assert.deepEqual([...read], [2]);
+  assert.deepEqual([...setStepRead(journey, read, 2, true)], [2]);
+  assert.deepEqual([...setStepRead(journey, read, 2, false)], []);
+  assert.throws(() => setStepRead(journey, read, -1, true), /Unknown/);
+  assert.throws(() => setStepRead(journey, read, journey.steps.length, true), /Unknown/);
+});
+
+test('journey evidence respects edition scope and separates explicit reviews from literal candidates', async () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const conceptId = 'vocabulary-karma-yoga';
+  const association = await makeReview(corpus, { conceptId, passageId: 'metadata', start: 0, end: 5,
+    note: 'Synthetic review-only example.', checkedOriginal: true });
+  const relationship = await makeReview(corpus, { conceptId: 'vocabulary-vairagya', targetConceptId: conceptId,
+    passageId: 'literal', start: 0, end: 5, relationshipLabel: 'Synthetic direction', note: 'Synthetic rationale.', checkedOriginal: true });
+  const reviews = new Map([association, relationship].map(record => [reviewKey(record.conceptId, record.passageId, record.targetConceptId), record]));
+  const all = journeyEvidence(corpus, reviews, conceptId);
+  assert.deepEqual(all.mentions.map(match => match.passage.id), ['literal', 'indic', 'joined']);
+  assert.deepEqual(all.associations, [association]);
+  assert.deepEqual(all.relationships, [relationship]);
+  const scoped = journeyEvidence(corpus, reviews, conceptId, { workId: 'second' });
+  assert.deepEqual(scoped.mentions.map(match => match.passage.id), ['indic', 'joined']);
+  assert.deepEqual(scoped.associations, [association]);
+  assert.deepEqual(scoped.relationships, []);
+  assert.deepEqual(journeyEvidence(corpus, reviews, 'vocabulary-atman'), { mentions: [], associations: [], relationships: [] });
+  const source = withStudyVocabulary(vocabularyFixture());
+  source.passages.get('literal').structure = { kind: 'contents' };
+  assert(!journeyEvidence(source, new Map(), conceptId).mentions.some(match => match.passage.id === 'literal'));
 });

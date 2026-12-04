@@ -3,6 +3,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPa
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
+import { studyJourneys, journeyEvidence, setStepRead } from './journeys.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -24,6 +25,9 @@ let readerWorkId;
 let comparison = emptyComparison();
 let refreshComparisonControls = () => {};
 let atlasOpen = false;
+let journeyId;
+let journeyStep = 0;
+let journeyProgress = new Map();
 let atlasObserver;
 let importController;
 let reviews = new Map();
@@ -253,6 +257,7 @@ function reviewEditor(passage, openedReview) {
     reviewsDirty = true;
     updateReviewStatus();
     if (atlasOpen) showAtlas(false);
+    else if (journeyId !== undefined) showJourneys(false);
     else if (selection) showConcept(selection, false);
     showPassage(passage, undefined, undefined, undefined, true);
   });
@@ -413,11 +418,109 @@ function editionEvidenceSection(id) {
   return section;
 }
 
+function showJourneys(focus = true) {
+  if (!corpus?.studyVocabulary) return;
+  atlasObserver?.disconnect();
+  atlasObserver = undefined;
+  atlasOpen = false;
+  selection = undefined;
+  const graph = byId('graph');
+  const available = studyJourneys(corpus);
+  const active = available.find(journey => journey.id === journeyId);
+  graph.replaceChildren(make('h3', 'Reading journeys'),
+    make('p', 'Editorial questions for source-led study, not teachings or prescribed spiritual stages. Read in any order and leave questions open.', 'meta'));
+  const list = make('ul');
+  for (const journey of available) {
+    const item = make('li');
+    const done = journeyProgress.get(journey.id)?.size || 0;
+    const open = button(journey.title + ' · ' + done + '/' + journey.steps.length + ' marked read', () => {
+      journeyId = journey.id;
+      journeyStep = 0;
+      showJourneys();
+    });
+    if (active?.id === journey.id) open.setAttribute('aria-current', 'true');
+    item.append(open);
+    list.append(item);
+  }
+  graph.append(list);
+  if (!active) {
+    journeyId = '';
+    graph.append(make('p', 'Choose a journey to begin. Progress is temporary and does not certify understanding.', 'meta'));
+    if (focus) byId('explore-title').focus();
+    return;
+  }
+  const step = active.steps[journeyStep];
+  const concept = corpus.concepts.get(step.conceptId);
+  const completed = journeyProgress.get(active.id) || new Set();
+  const section = make('section', undefined, 'journey-step');
+  const heading = make('h3', concept.label);
+  heading.tabIndex = -1;
+  const progress = make('p', (journeyStep + 1) + ' / ' + active.steps.length + ' · ' + completed.size + ' marked read', 'meta');
+  progress.setAttribute('role', 'status');
+  const steps = make('div', undefined, 'journey-steps');
+  active.steps.forEach((entry, index) => {
+    const open = button((index + 1) + '. ' + corpus.concepts.get(entry.conceptId).label + (completed.has(index) ? ' · Read' : ''), () => {
+      journeyStep = index;
+      showJourneys();
+    });
+    if (index === journeyStep) open.setAttribute('aria-current', 'step');
+    steps.append(open);
+  });
+  section.append(progress, steps, heading, make('p', concept.gloss, 'meta'),
+    make('p', 'Study question', 'eyebrow'), make('p', step.prompt),
+    make('p', 'Active edition scope: ' + editionScope(corpus, byId('work-filter').value).label + '. Labelled publication matter and contents are excluded from journeys.', 'meta'));
+  const evidence = journeyEvidence(corpus, reviews, step.conceptId, { workId: byId('work-filter').value });
+  const addEvidence = (title, records, openRecord, passageFor) => {
+    section.append(make('h3', title), make('p', records.length + ' records in scope', 'meta'));
+    const list = make('ul');
+    const more = button('Show more ' + title.toLowerCase(), () => appendBatch(true));
+    let shown = 0;
+    function appendBatch(moveFocus = false) {
+      const start = shown;
+      for (const record of records.slice(shown, shown + 20)) {
+        const passage = passageFor(record);
+        const work = corpus.works.get(passage.workId);
+        const item = make('li');
+        const open = button(work.title + ' · ' + work.edition + ' · ' + passage.locator, () => openRecord(record, passage));
+        open.append(make('span', record.quote.slice(0, 160) + (record.quote.length > 160 ? '…' : ''), 'result-preview'));
+        item.append(open);
+        list.append(item);
+      }
+      shown = list.children.length;
+      more.hidden = shown === records.length;
+      if (moveFocus) list.children[start]?.firstElementChild?.focus();
+    }
+    section.append(list, more);
+    appendBatch();
+  };
+  if (!evidence.mentions.length && !evidence.associations.length && !evidence.relationships.length) {
+    section.append(make('p', 'No candidate or reviewed records in this edition scope. Try another edition or leave the question unresolved. Absence of a match is not absence of a teaching.', 'unreviewed'));
+  }
+  addEvidence('Local associations', evidence.associations, (record, passage) => showPassage(passage, undefined, undefined, record), record => corpus.passages.get(record.passageId));
+  addEvidence('Local relationships', evidence.relationships, (record, passage) => showPassage(passage, undefined, undefined, record), record => corpus.passages.get(record.passageId));
+  addEvidence('Unreviewed terminology matches', evidence.mentions, (match, passage) => showPassage(passage, undefined, match), match => match.passage);
+  const actions = make('div', undefined, 'passage-navigation');
+  const previous = button('Previous step', () => { journeyStep--; showJourneys(); });
+  previous.disabled = journeyStep === 0;
+  const next = button('Next step', () => { journeyStep++; showJourneys(); });
+  next.disabled = journeyStep === active.steps.length - 1;
+  const mark = button(completed.has(journeyStep) ? 'Undo read mark' : 'Mark step read', () => {
+    journeyProgress.set(active.id, setStepRead(active, completed, journeyStep, !completed.has(journeyStep)));
+    showJourneys();
+  });
+  actions.append(previous, mark, next, button('Explore this concept', () => showConcept(step.conceptId)));
+  section.insertBefore(actions, section.querySelector('h3:nth-of-type(2)'));
+  section.append(make('p', 'Use the reader to check the original, pin passages for comparison, or record a private review. Read marks are personal navigation aids only.', 'meta'));
+  graph.append(section);
+  if (focus) heading.focus();
+}
+
 function showAtlas(focus = true) {
   if (!corpus?.studyVocabulary) return;
   atlasObserver?.disconnect();
   atlasObserver = undefined;
   atlasOpen = true;
+  journeyId = undefined;
   selection = undefined;
   const graph = byId('graph');
   const overview = atlasOverview(corpus, reviews, { workId: byId('work-filter').value });
@@ -595,6 +698,7 @@ function privateRelationshipSection(id) {
 }
 
 function showConcept(id, focus = true) {
+  journeyId = undefined;
   atlasObserver?.disconnect();
   atlasObserver = undefined;
   atlasOpen = false;
@@ -638,6 +742,10 @@ function showCorpus(validated, status) {
   hasUnsavedDraft = () => false;
   byId('review-tools').hidden = !corpus.studyVocabulary;
   byId('open-atlas').hidden = !corpus.studyVocabulary;
+  byId('open-journeys').hidden = !corpus.studyVocabulary;
+  journeyId = undefined;
+  journeyStep = 0;
+  journeyProgress = new Map();
   atlasObserver?.disconnect();
   atlasObserver = undefined;
   atlasOpen = false;
@@ -714,6 +822,7 @@ byId('import-reviews').addEventListener('change', async event => {
     updateReaderScope();
     byId('passage').replaceChildren(make('p', 'Open a passage to inspect or update its review.'));
     if (atlasOpen) showAtlas(false);
+    else if (journeyId !== undefined) showJourneys(false);
     else if (selection) showConcept(selection, false);
   } catch (error) {
     if (corpus === owner && request === notebookRequest) updateReviewStatus('Notebook rejected; previous reviews unchanged.');
@@ -721,12 +830,14 @@ byId('import-reviews').addEventListener('change', async event => {
 });
 
 byId('open-atlas').addEventListener('click', () => showAtlas());
+byId('open-journeys').addEventListener('click', () => { journeyId = ''; showJourneys(); });
 byId('query').addEventListener('input', () => { if (corpus) renderResults(); });
 function refreshFilters() {
   if (!corpus) return;
   updateReaderScope();
   renderResults();
   if (atlasOpen) showAtlas(false);
+  else if (journeyId !== undefined) showJourneys(false);
   else if (corpus.studyVocabulary && selection) showConcept(selection, false);
 }
 byId('work-filter').addEventListener('change', refreshFilters);
