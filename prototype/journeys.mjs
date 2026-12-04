@@ -55,3 +55,22 @@ export function setStepRead(journey, completed, index, read) {
   else next.delete(index);
   return next;
 }
+
+// The active study question supplies a default, never an automatic association.
+export function journeyConcept(corpus, journeyId, stepIndex) {
+  return studyJourneys(corpus).find(journey => journey.id === journeyId)?.steps[stepIndex]?.conceptId;
+}
+
+export function reviewConceptDefault(corpus, { openedReview, selection, journeyId, journeyStep } = {}) {
+  const id = openedReview?.conceptId || journeyConcept(corpus, journeyId, journeyStep) || selection;
+  return corpus.concepts.has(id) ? id : '';
+}
+
+export function journeyEvidenceLabel(corpus, record) {
+  if (record.targetConceptId !== undefined) {
+    return corpus.concepts.get(record.conceptId).label + ' → ' + record.relationshipLabel + ' → ' +
+      corpus.concepts.get(record.targetConceptId).label;
+  }
+  return record.conceptId === undefined ? 'Unreviewed terminology match' :
+    'Local association: ' + corpus.concepts.get(record.conceptId).label;
+}

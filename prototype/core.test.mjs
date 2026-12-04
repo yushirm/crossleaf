@@ -16,7 +16,7 @@ import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atl
 
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
 
-import { studyJourneys, journeyEvidence, setStepRead } from './journeys.mjs';
+import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel, journeyConcept } from './journeys.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./demo.json', import.meta.url), 'utf8'));
 const copy = () => structuredClone(fixture);
@@ -799,4 +799,23 @@ test('journey evidence respects edition scope and separates explicit reviews fro
   const source = withStudyVocabulary(vocabularyFixture());
   source.passages.get('literal').structure = { kind: 'contents' };
   assert(!journeyEvidence(source, new Map(), conceptId).mentions.some(match => match.passage.id === 'literal'));
+});
+
+test('journey question defaults a new review without overriding an opened review', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.equal(journeyConcept(corpus, 'practice', 1), 'vocabulary-vairagya');
+  assert.equal(journeyConcept(corpus, 'practice', 10), undefined);
+  assert.equal(reviewConceptDefault(corpus, { journeyId: 'practice', journeyStep: 1 }), 'vocabulary-vairagya');
+  assert.equal(reviewConceptDefault(corpus, { journeyId: 'practice', journeyStep: 1,
+    openedReview: { conceptId: 'vocabulary-karma' } }), 'vocabulary-karma');
+  assert.equal(reviewConceptDefault(corpus, { selection: 'vocabulary-moksha' }), 'vocabulary-moksha');
+  assert.equal(reviewConceptDefault(corpus, { selection: 'missing' }), '');
+});
+
+test('journey preview labels preserve the direction of an explicit claim', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  assert.equal(journeyEvidenceLabel(corpus, { conceptId: 'vocabulary-karma' }), 'Local association: Karma');
+  assert.equal(journeyEvidenceLabel(corpus, { conceptId: 'vocabulary-karma', targetConceptId: 'vocabulary-moksha',
+    relationshipLabel: 'Synthetic relationship' }), 'Karma → Synthetic relationship → Mokṣa');
+  assert.equal(journeyEvidenceLabel(corpus, { passage: corpus.passages.get('literal') }), 'Unreviewed terminology match');
 });

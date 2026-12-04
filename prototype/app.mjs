@@ -3,7 +3,7 @@ import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPa
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
 import { emptyComparison, pinPassage, clearComparisonSlot, comparisonSources, comparisonSlotLabel } from './comparison.mjs';
-import { studyJourneys, journeyEvidence, setStepRead } from './journeys.mjs';
+import { studyJourneys, journeyEvidence, setStepRead, reviewConceptDefault, journeyEvidenceLabel } from './journeys.mjs';
 import { makeReview, sourceSelection, reviewKey, serializeReviewNotebook, readReviewNotebook, isReviewablePassage, reviewedConnections, relationshipNeighbours, REVIEW_LIMIT, REVIEW_FILE_LIMIT } from './reviews.mjs';
 
 const byId = id => document.getElementById(id);
@@ -209,7 +209,7 @@ function reviewEditor(passage, openedReview) {
     option.value = entry.id;
     concept.append(option);
   }
-  concept.value = openedReview?.conceptId || selection || '';
+  concept.value = reviewConceptDefault(owner, { openedReview, selection, journeyId, journeyStep });
   const target = make('select');
   const association = make('option', 'None (single-concept association)');
   association.value = '';
@@ -315,7 +315,9 @@ function reviewEditor(passage, openedReview) {
       reviews = next;
       reviewsDirty = true;
       updateReviewStatus();
-      showConcept(record.conceptId, false);
+      // Saving a review while studying must not navigate away from the question.
+      if (journeyId !== undefined) showJourneys(false);
+      else showConcept(record.conceptId, false);
       showPassage(passage, undefined, undefined, record, true);
     } catch (error) {
       if (form.isConnected) status.textContent = error.message;
@@ -449,6 +451,7 @@ function showJourneys(focus = true) {
     if (focus) byId('explore-title').focus();
     return;
   }
+  if (!Number.isInteger(journeyStep) || journeyStep < 0 || journeyStep >= active.steps.length) journeyStep = 0;
   const step = active.steps[journeyStep];
   const concept = corpus.concepts.get(step.conceptId);
   const completed = journeyProgress.get(active.id) || new Set();
@@ -467,7 +470,7 @@ function showJourneys(focus = true) {
     steps.append(open);
   });
   section.append(progress, steps, heading, make('p', concept.gloss, 'meta'),
-    make('p', 'Study question', 'eyebrow'), make('p', step.prompt),
+    make('p', 'Editorial study question', 'eyebrow'), make('p', step.prompt),
     make('p', 'Active edition scope: ' + editionScope(corpus, byId('work-filter').value).label + '. Labelled publication matter and contents are excluded from journeys.', 'meta'));
   const evidence = journeyEvidence(corpus, reviews, step.conceptId, { workId: byId('work-filter').value });
   const addEvidence = (title, records, openRecord, passageFor) => {
@@ -482,7 +485,13 @@ function showJourneys(focus = true) {
         const work = corpus.works.get(passage.workId);
         const item = make('li');
         const open = button(work.title + ' · ' + work.edition + ' · ' + passage.locator, () => openRecord(record, passage));
-        open.append(make('span', record.quote.slice(0, 160) + (record.quote.length > 160 ? '…' : ''), 'result-preview'));
+        open.append(make('span', journeyEvidenceLabel(corpus, record), 'meta'));
+        const preview = make('span', undefined, 'result-preview');
+        const start = Math.max(0, record.start - 55);
+        const end = Math.min(passage.text.length, record.end + 90);
+        preview.append(document.createTextNode((start ? '…' : '') + passage.text.slice(start, record.start)),
+          make('mark', record.quote.slice(0, 160)), document.createTextNode(record.quote.length > 160 ? '…' : passage.text.slice(record.end, end) + (end < passage.text.length ? '…' : '')));
+        open.append(preview);
         item.append(open);
         list.append(item);
       }
@@ -496,6 +505,7 @@ function showJourneys(focus = true) {
   if (!evidence.mentions.length && !evidence.associations.length && !evidence.relationships.length) {
     section.append(make('p', 'No candidate or reviewed records in this edition scope. Try another edition or leave the question unresolved. Absence of a match is not absence of a teaching.', 'unreviewed'));
   }
+  section.append(make('p', 'Local reviews are user interpretations, not independently verified teachings. A terminology match alone establishes no association.', 'unreviewed'));
   addEvidence('Local associations', evidence.associations, (record, passage) => showPassage(passage, undefined, undefined, record), record => corpus.passages.get(record.passageId));
   addEvidence('Local relationships', evidence.relationships, (record, passage) => showPassage(passage, undefined, undefined, record), record => corpus.passages.get(record.passageId));
   addEvidence('Unreviewed terminology matches', evidence.mentions, (match, passage) => showPassage(passage, undefined, match), match => match.passage);
