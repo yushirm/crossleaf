@@ -174,7 +174,9 @@ function showPassage(passage, evidence, mention, review, discardDraft = false) {
     content.unshift(make('p', description, 'meta'), make('p', 'User rationale: ' + review.note),
       make('p', 'User interpretation of this source; not independently verified doctrine.', 'unreviewed'));
   }
-  if (mention) content.unshift(make('p', 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
+  if (mention) content.unshift(make('p', mention.matchedTerms
+    ? 'Unreviewed passage word match · matched terms: ' + mention.matchedTerms.join(', ') + '. Highlight shows the first matched content word.'
+    : 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
   if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
   if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
@@ -514,7 +516,8 @@ function showInquiry(focus = true) {
       retrieved.lexical, record => 'Unreviewed · matched ' + record.matchedTerms.length + '/' + retrieved.terms.length +
         ' terms: ' + record.matchedTerms.join(', '), (record, passage) => showPassage(passage, undefined, record));
     evidenceList('Vocabulary expansion matches', retrieved.expansionCount, retrieved.expanded,
-      record => 'Unreviewed terminology · ' + record.conceptIds.map(id => corpus.concepts.get(id).label).join(', '),
+      record => 'Unreviewed terminology · highlighted: ' + corpus.concepts.get(record.spans[0].conceptId).label +
+        (record.spans.length > 1 ? ' · also matched: ' + record.spans.slice(1).map(span => corpus.concepts.get(span.conceptId).label).join(', ') : ''),
       (record, passage) => showPassage(passage, undefined, record));
     evidenceList('Private reviews involving recognised concepts', retrieved.reviewCount, retrieved.localReviews,
       record => journeyEvidenceLabel(corpus, record), (record, passage) => showPassage(passage, undefined, undefined, record));

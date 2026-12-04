@@ -11,6 +11,10 @@ export const INQUIRY_RESULT_LIMIT = 40;
 // No stemming, translation or semantic interpretation is attempted.
 const questionWords = new Set('a an the what which who whose when where why how is are was were be been being do does did of to in on at for from by with and or as about this that these those it its can could would should i you we he she they me us them my your our their say says said tell explain describe'.split(' '));
 
+// Negation alone is not a useful subject to retrieve. Keep it in the displayed
+// terms and coverage counts, but require a content word for lexical candidates.
+const negationWords = new Set(['not', 'no', 'never', 'nor', 'neither']);
+
 export function questionTerms(question) {
   if (typeof question !== 'string' || question.length > QUESTION_LIMIT) throw new Error('Enter a question of up to 300 characters.');
   const terms = [...new Set(wordSpans(question).map(word => word.value)
@@ -50,22 +54,24 @@ export function retrieveInquiry(corpus, reviews, question, { workId = '' } = {})
   const terms = questionTerms(question);
   const concepts = inquiryConcepts(corpus, question);
   const termSet = new Set(terms);
+  const contentTerms = terms.filter(term => !negationWords.has(term));
+  const contentSet = new Set(contentTerms);
   const lexical = [];
   let scanned = 0;
   let fullMatches = 0;
   const eligible = passage => isReviewablePassage(passage) && (!workId || passage.workId === workId);
   for (const passage of corpus.passages.values()) {
     if (!eligible(passage)) continue;
+    if (!contentTerms.length) continue;
     scanned++;
-    if (!terms.length) continue;
     // Cheap substring prefilter only; acceptance always requires whole tokens.
     const folded = normaliseVocabulary(passage.text);
-    if (!terms.some(term => folded.includes(term))) continue;
+    if (!contentTerms.some(term => folded.includes(term))) continue;
     const matched = new Set();
     let first;
     for (const word of wordSpans(passage.text)) {
       if (!termSet.has(word.value)) continue;
-      first ??= word;
+      if (contentSet.has(word.value)) first ??= word;
       matched.add(word.value);
     }
     if (!first) continue;
@@ -79,18 +85,22 @@ export function retrieveInquiry(corpus, reviews, question, { workId = '' } = {})
   for (const { concept } of concepts) {
     for (const mention of vocabularyMentions(corpus, concept.id, { workId })) {
       if (!eligible(mention.passage)) continue;
-      if (!expanded.has(mention.passage.id)) expanded.set(mention.passage.id, { ...mention, conceptIds: [] });
-      expanded.get(mention.passage.id).conceptIds.push(concept.id);
+      if (!expanded.has(mention.passage.id)) expanded.set(mention.passage.id, { ...mention, conceptIds: [], spans: [] });
+      const group = expanded.get(mention.passage.id);
+      group.conceptIds.push(concept.id);
+      group.spans.push({ conceptId: concept.id, start: mention.start, end: mention.end, quote: mention.quote });
     }
   }
   const recognizedIds = new Set(concepts.map(({ concept }) => concept.id));
   const localReviews = [...reviews.values()].filter(record =>
     eligible(corpus.passages.get(record.passageId)) &&
     (recognizedIds.has(record.conceptId) || recognizedIds.has(record.targetConceptId)));
-  const status = !terms.length && !concepts.length ? 'no-terms'
+  // Prefer passages covering more recognised concepts, retaining discovery order on ties.
+  const expansionRows = [...expanded.values()].sort((a, b) => b.conceptIds.length - a.conceptIds.length);
+  const status = !contentTerms.length && !concepts.length ? 'no-terms'
     : lexical.length || expanded.size || localReviews.length ? 'candidates' : 'no-matches';
   return { terms, concepts, status, scanned, fullMatches,
     lexicalCount: lexical.length, lexical: lexical.slice(0, INQUIRY_RESULT_LIMIT),
-    expansionCount: expanded.size, expanded: [...expanded.values()].slice(0, INQUIRY_RESULT_LIMIT),
+    expansionCount: expanded.size, expanded: expansionRows.slice(0, INQUIRY_RESULT_LIMIT),
     reviewCount: localReviews.length, localReviews: localReviews.slice(0, INQUIRY_RESULT_LIMIT) };
 }

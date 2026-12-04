@@ -873,6 +873,7 @@ test('inquiry ranks literal text coverage, not title or locator matches, and pre
 test('inquiry abstains with no terms or matches and keeps private reviews separate', async () => {
   const corpus = withStudyVocabulary(vocabularyFixture());
   assert.equal(retrieveInquiry(corpus, new Map(), 'What is it?').status, 'no-terms');
+  assert.equal(retrieveInquiry(corpus, new Map(), 'What is it?').scanned, 0);
   assert.equal(retrieveInquiry(corpus, new Map(), 'unknownword').status, 'no-matches');
   const record = await makeReview(corpus, { conceptId: 'vocabulary-vairagya', passageId: 'metadata',
     start: 0, end: 5, note: 'Synthetic review.', checkedOriginal: true });
@@ -896,4 +897,30 @@ test('inquiry reports total counts separately from bounded results and excludes 
   assert.equal(result.lexical.length, INQUIRY_RESULT_LIMIT);
   assert.equal(result.expansionCount, INQUIRY_RESULT_LIMIT + 5);
   assert.equal(result.expanded.length, INQUIRY_RESULT_LIMIT);
+});
+
+test('negation-only passages cannot become inquiry candidates for an unrelated subject', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const empty = retrieveInquiry(corpus, new Map(), 'not');
+  assert.equal(empty.status, 'no-terms');
+  assert.equal(empty.scanned, 0);
+  assert.deepEqual(empty.terms, ['not']);
+  assert.equal(retrieveInquiry(corpus, new Map(), 'not unknownword').status, 'no-matches');
+  const result = retrieveInquiry(corpus, new Map(), 'no relevant');
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['metadata']);
+  assert.deepEqual(result.lexical[0].matchedTerms, ['no', 'relevant']);
+  assert.equal(result.lexical[0].quote, 'relevant');
+});
+
+test('multi-concept expansion keeps an exact independent span for each concept and prioritises coverage', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  const result = retrieveInquiry(corpus, new Map(), 'Vairagya and Karma Yoga');
+  assert.equal(result.expanded[0].passage.id, 'literal');
+  assert.deepEqual(result.expanded[0].conceptIds, ['vocabulary-vairagya', 'vocabulary-karma-yoga']);
+  for (const row of result.expanded) {
+    assert.equal(row.spans.length, row.conceptIds.length);
+    for (const span of row.spans) assert.equal(row.passage.text.slice(span.start, span.end), span.quote);
+    assert.equal(row.quote, row.spans[0].quote);
+  }
+  assert.equal(result.expansionCount, 4);
 });
