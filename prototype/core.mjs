@@ -74,6 +74,10 @@ export const normalise = value => value.normalize('NFD').replace(/(\p{Script=Lat
 // Study vocabulary accepts orthographic variants without changing ordinary text search.
 export const normaliseVocabulary = value => normalise(value.replace(/[\u200c\u200d]/g, '')).replace(/[\s\p{Pd}]+/gu, ' ');
 
+export function structuralRole(passage) {
+  return passage.role ?? (passage.structure?.kind === 'contents' ? 'contents' : undefined);
+}
+
 // shortcut: cached linear search for a laptop-sized corpus; adopt an index if measured latency warrants it.
 const searchablePassages = new WeakMap();
 export function searchCorpus(corpus, query, { workId = '', includeStructural = false } = {}) {
@@ -92,7 +96,7 @@ export function searchCorpus(corpus, query, { workId = '', includeStructural = f
       return vocabularyTerms.every(term => searchable.includes(term));
     }),
     passages: searchablePassages.get(corpus)
-      .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !passage.role) && matches(searchable))
+      .filter(({ passage, searchable }) => (!workId || passage.workId === workId) && (includeStructural || !structuralRole(passage)) && matches(searchable))
       .map(({ passage }) => passage)
   };
 }

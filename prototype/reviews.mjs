@@ -1,4 +1,6 @@
 // Private, user-reviewed associations and explicit relationships; never alter source packs or infer edges.
+import { structuralRole } from './core.mjs';
+
 export const REVIEW_LIMIT = 500;
 export const REVIEW_FILE_LIMIT = 10 * 1024 * 1024;
 const kind = 'crossleaf-private-concept-reviews';
@@ -23,7 +25,7 @@ export function sourceSelection(text, start, end) {
 }
 
 export function isReviewablePassage(passage) {
-  return Boolean(passage && !passage.role && passage.structure?.kind !== 'contents');
+  return Boolean(passage && !structuralRole(passage));
 }
 
 function validBoundary(text, offset) {

@@ -52,7 +52,8 @@ select:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }
 
 .review-form { display: grid; gap: .75rem; margin: .75rem 0; }
-.review-form textarea { display: block; width: 100%; margin-top: .4rem; padding: .5rem; font: inherit; color: var(--ink); background: #fffcf3; border: 1px solid var(--line); resize: vertical; }
+.review-form textarea, .review-form input[type=text] { display: block; width: 100%; margin-top: .4rem; padding: .5rem; font: inherit; color: var(--ink); background: #fffcf3; border: 1px solid var(--line); }
+.review-form textarea { resize: vertical; }
 .review-form textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
 summary { cursor: pointer; color: var(--forest); }
 .review-form, .reader { overflow-wrap: anywhere; }
@@ -91,3 +92,4 @@ summary { cursor: pointer; color: var(--forest); }
 
 .inquiry-evidence summary { font-weight: bold; padding: .35rem 0; }
 .inquiry-evidence li > button + button { margin-top: .25rem; }
+.journey-step li > button > .meta, .inquiry-evidence li > button > .meta { display: block; }

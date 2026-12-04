@@ -1,0 +1,12 @@
+{
+  "name": "crossleaf-prototype-qa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:browser": "playwright test",
+    "benchmark": "node browser/retrieval-benchmark.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

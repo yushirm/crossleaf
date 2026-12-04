@@ -1,4 +1,4 @@
-import { validateCorpus, searchCorpus, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
+import { validateCorpus, searchCorpus, structuralRole, conceptContext, evidenceParts, adjacentPassages, loadCompiledLibrary } from './core.mjs';
 
 import { withStudyVocabulary, vocabularyMentions } from './vocabulary.mjs';
 import { atlasOverview, editionEvidence, atlasGuides, editionScope } from './atlas.mjs';
@@ -177,7 +177,8 @@ function showPassage(passage, evidence, mention, review, discardDraft = false) {
   if (mention) content.unshift(make('p', mention.matchedTerms
     ? 'Unreviewed passage word match · matched terms: ' + mention.matchedTerms.join(', ') + '. Highlight shows the first matched content word.'
     : 'Terminology match (normalised spelling) · not a reviewed concept association', 'unreviewed'));
-  if (passage.role) content.unshift(make('p', passage.role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
+  const role = structuralRole(passage);
+  if (role) content.unshift(make('p', role === 'publication' ? 'Publication matter · excluded from study search by default' : 'Contents entry · excluded from study search by default', 'meta'));
   if (evidence) content.unshift(make('p', evidence.status === 'reviewed' ? 'Reviewed source relationship' : 'Unreviewed inference; the proposed relationship has not been established by review.', evidence.status === 'unreviewed' ? 'unreviewed' : 'meta'));
   if (passage.source && typeof passage.source.url === 'string' && typeof passage.source.sha256 === 'string') {
     content.push(make('p', 'Original source: ' + passage.source.url, 'meta'), make('p', 'Original SHA-256: ' + passage.source.sha256, 'meta'));
@@ -932,7 +933,7 @@ function showCorpus(validated, status) {
   }
   filter.value = '';
   byId('include-structural').checked = false;
-  const structuralCount = [...corpus.passages.values()].filter(p => p.role).length;
+  const structuralCount = [...corpus.passages.values()].filter(structuralRole).length;
   byId('structural-status').textContent = structuralCount
     ? structuralCount.toLocaleString() + ' publication/contents blocks identified; hidden from study search by default.'
     : 'No structural blocks labelled. Older packs require recompilation; unclassified text is not verified teaching.';
@@ -1051,7 +1052,14 @@ try {
   const response = await fetch('./demo.json');
   if (!response.ok) throw new Error('Demo could not load (HTTP ' + response.status + ')');
   const demo = await response.json();
-  if (!corpus) loadCorpus(demo, true);
+  if (!corpus) {
+    // A late fallback can supply the first corpus without clearing an import failure.
+    const importError = byId('error').textContent;
+    loadCorpus(demo, true);
+    byId('error').textContent = importError;
+  }
 } catch (error) {
-  if (!corpus) byId('error').textContent = error.message + '. Serve this directory over local HTTP or open a local corpus.';
+  if (!corpus && !byId('error').textContent) {
+    byId('error').textContent = error.message + '. Serve this directory over local HTTP or open a local corpus.';
+  }
 }

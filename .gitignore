@@ -11,3 +11,8 @@ __pycache__/
 
 # Explicit private review notebook exports; keep them outside Git.
 crossleaf-private-reviews*.json
+
+# Synthetic browser QA outputs and development dependencies.
+/prototype/node_modules/
+/prototype/test-results/
+/prototype/playwright-report/
