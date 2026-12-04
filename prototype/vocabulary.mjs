@@ -29,14 +29,14 @@ export function withStudyVocabulary(corpus) {
   return { ...corpus, concepts, studyVocabulary: true };
 }
 
-const words = text => [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu)].map(match => ({
+export const wordSpans = text => [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu)].map(match => ({
   value: normaliseVocabulary(match[0]), start: match.index, end: match.index + match[0].length
 }));
 
 function firstMention(text, alternatives) {
   const folded = normaliseVocabulary(text);
   if (!alternatives.some(parts => folded.includes(parts[0]))) return;
-  const tokens = words(text);
+  const tokens = wordSpans(text);
   for (let index = 0; index < tokens.length; index++) {
     for (const parts of alternatives) {
       if (!parts.every((part, offset) => tokens[index + offset]?.value === part &&
@@ -57,7 +57,7 @@ export function vocabularyMentions(corpus, id, { workId = '', includeStructural 
   if (!mentionCache.has(corpus)) mentionCache.set(corpus, new Map());
   const cache = mentionCache.get(corpus);
   if (!cache.has(id)) {
-    const alternatives = [concept.label, ...concept.aliases].map(alias => words(alias).map(word => word.value))
+    const alternatives = [concept.label, ...concept.aliases].map(alias => wordSpans(alias).map(word => word.value))
       .filter(parts => parts.length);
     const matches = [];
     for (const passage of corpus.passages.values()) {

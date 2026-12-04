@@ -22,6 +22,8 @@ For parallel reading, open any passage and choose Pin / replace A or B, then ope
 
 Choose **Reading journeys** to follow one of three editorial question sequences through the built-in vocabulary. Each step offers scoped source candidates and separately listed local reviews, with optional reversible read marks. Return to the atlas, compare passages or review exact evidence in the reader. Journey progress and last visited steps are session-only and reset on corpus replacement; it is not a measure of learning or spiritual attainment. See [guided study](../docs/guided-study.md).
 
+Choose **Inquiry desk** to search the current library with a question. The local retrieval view identifies whole-word passage matches and recognised vocabulary aliases, then lists private reviews separately. It reports matched terms, edition scope and empty evidence without generating answers or transmitting content. See [local inquiry](../docs/local-inquiry.md).
+
 Run checks with Node 22+ and Python 3.11+ (the round-trip test runs the actual compiler against synthetic HTML; set PYTHON to override the Python executable):
 
 ```sh
