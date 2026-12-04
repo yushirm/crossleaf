@@ -251,3 +251,25 @@ test('inquiry separates exact spans and abstains from metadata, substring, negat
   await expect(question).toBeFocused();
   await expect(results).toBeEmpty();
 });
+
+test('inquiry surfaces nearby source context while retaining weaker text candidates', async ({ page }) => {
+  await openDesk(page);
+  const fixture = structuredClone(studyData);
+  fixture.passages.push({ ...fixture.passages[5], id: 'B4', locator: 'Synthetic block B4',
+    text: 'Karma–Yoga and fruit appear together as labels in this invented fixture.' });
+  await openCorpus(page, fixture);
+  const graph = explorer(page);
+  await byButton(graph, 'Inquiry desk').click();
+  await graph.getByRole('textbox', { name: 'What would you like to investigate?' }).fill('Karma Yoga and fruit');
+  await byButton(graph, 'Find source material').click();
+  const groups = graph.locator('.inquiry-evidence');
+  await expect(groups.nth(0)).toContainText('Passage text matches (1 match all search terms) · 2');
+  await expect(groups.nth(1)).toContainText('Vocabulary expansion matches · 2');
+  for (const group of [groups.nth(0), groups.nth(1)]) {
+    const candidates = group.getByRole('button');
+    await expect(candidates.first()).toHaveAccessibleName(/Synthetic block B4/);
+    await expect(candidates.nth(1)).toHaveAccessibleName(/Synthetic block B2/);
+  }
+  await groups.nth(1).getByRole('button').first().click();
+  await expect(reader(page).locator('blockquote mark')).toHaveText('Karma–Yoga');
+});

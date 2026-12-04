@@ -29,13 +29,25 @@ export function withStudyVocabulary(corpus) {
   return { ...corpus, concepts, studyVocabulary: true };
 }
 
-export const wordSpans = text => [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu)].map(match => ({
-  value: normaliseVocabulary(match[0]), start: match.index, end: match.index + match[0].length
-}));
+export const wordSpans = text => [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu)].map(match => {
+  const word = match[0];
+  const value = /^[A-Za-z0-9]+$/.test(word) ? word.toLowerCase() : normaliseVocabulary(word);
+  return { value, start: match.index, end: match.index + word.length };
+});
 
-function firstMention(text, alternatives) {
-  const folded = normaliseVocabulary(text);
+const foldedPassages = new WeakMap();
+export function foldedPassageText(passage) {
+  const cached = foldedPassages.get(passage);
+  if (cached?.text === passage.text) return cached.folded;
+  const folded = normaliseVocabulary(passage.text);
+  foldedPassages.set(passage, { text: passage.text, folded });
+  return folded;
+}
+
+function firstMention(passage, alternatives) {
+  const folded = foldedPassageText(passage);
   if (!alternatives.some(parts => folded.includes(parts[0]))) return;
+  const { text } = passage;
   const tokens = wordSpans(text);
   for (let index = 0; index < tokens.length; index++) {
     for (const parts of alternatives) {
@@ -61,7 +73,7 @@ export function vocabularyMentions(corpus, id, { workId = '', includeStructural 
       .filter(parts => parts.length);
     const matches = [];
     for (const passage of corpus.passages.values()) {
-      const mention = firstMention(passage.text, alternatives);
+      const mention = firstMention(passage, alternatives);
       if (mention) matches.push({ passage, ...mention });
     }
     cache.set(id, matches);
