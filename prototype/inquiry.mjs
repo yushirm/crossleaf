@@ -1,6 +1,5 @@
 // Local retrieval only. Search candidates and saved assessments do not answer a question.
-import { normaliseVocabulary } from './core.mjs';
-import { vocabularyMentions, wordSpans } from './vocabulary.mjs';
+import { foldedPassageText, vocabularyMentions, wordSpans } from './vocabulary.mjs';
 import { isReviewablePassage } from './reviews.mjs';
 
 export const QUESTION_LIMIT = 300;
@@ -14,6 +13,8 @@ const questionWords = new Set('a an the what which who whose when where why how 
 // Negation alone is not a useful subject to retrieve. Keep it in the displayed
 // terms and coverage counts, but require a content word for lexical candidates.
 const negationWords = new Set(['not', 'no', 'never', 'nor', 'neither']);
+const phraseSeparator = /^[\s\p{Pd}]+$/u;
+const CONTEXT_DISTANCE = 160;
 
 export function questionTerms(question) {
   if (typeof question !== 'string' || question.length > QUESTION_LIMIT) throw new Error('Enter a question of up to 300 characters.');
@@ -37,7 +38,7 @@ export function inquiryConcepts(corpus, question) {
   for (let index = 0; index < tokens.length;) {
     const matches = patterns.filter(({ parts }) => parts.every((part, offset) =>
       tokens[index + offset]?.value === part &&
-      (offset === 0 || /^[\s\p{Pd}]+$/u.test(question.slice(tokens[index + offset - 1].end, tokens[index + offset].start)))));
+      (offset === 0 || phraseSeparator.test(question.slice(tokens[index + offset - 1].end, tokens[index + offset].start)))));
     const longest = Math.max(0, ...matches.map(match => match.parts.length));
     for (const match of matches.filter(match => match.parts.length === longest)) {
       if (!found.has(match.concept.id)) found.set(match.concept.id, {
@@ -50,6 +51,16 @@ export function inquiryConcepts(corpus, question) {
   return [...found.values()];
 }
 
+// Literal English glosses can guide the lexical list without becoming vocabulary evidence.
+function addGlossTopics(topics, glosses, words, text) {
+  for (const { conceptId, parts } of glosses) {
+    if (topics.some(span => span.conceptId === conceptId)) continue;
+    const first = words.findIndex((_, index) => parts.every((part, offset) => words[index + offset]?.value === part &&
+      (offset === 0 || phraseSeparator.test(text.slice(words[index + offset - 1].end, words[index + offset].start)))));
+    if (first >= 0) topics.push({ conceptId, start: words[first].start, end: words[first + parts.length - 1].end });
+  }
+}
+
 export function retrieveInquiry(corpus, reviews, question, { workId = '' } = {}) {
   const terms = questionTerms(question);
   const concepts = inquiryConcepts(corpus, question);
@@ -57,46 +68,79 @@ export function retrieveInquiry(corpus, reviews, question, { workId = '' } = {})
   const contentTerms = terms.filter(term => !negationWords.has(term));
   const contentSet = new Set(contentTerms);
   const lexical = [];
+  const expanded = new Map();
+  const ranks = new Map();
+  const passageFrequency = new Map();
   let scanned = 0;
   let fullMatches = 0;
   const eligible = passage => isReviewablePassage(passage) && (!workId || passage.workId === workId);
-  for (const passage of corpus.passages.values()) {
-    if (!eligible(passage)) continue;
-    if (!contentTerms.length) continue;
-    scanned++;
-    // Cheap substring prefilter only; acceptance always requires whole tokens.
-    const folded = normaliseVocabulary(passage.text);
-    if (!contentTerms.some(term => folded.includes(term))) continue;
-    const matched = new Set();
-    let first;
-    for (const word of wordSpans(passage.text)) {
-      if (!termSet.has(word.value)) continue;
-      if (contentSet.has(word.value)) first ??= word;
-      matched.add(word.value);
-    }
-    if (!first) continue;
-    if (matched.size === terms.length) fullMatches++;
-    lexical.push({ passage, matchedTerms: terms.filter(term => matched.has(term)),
-      start: first.start, end: first.end, quote: passage.text.slice(first.start, first.end) });
-  }
-  // Stable sort retains corpus order on ties, not a relevance or truth score.
-  lexical.sort((a, b) => b.matchedTerms.length - a.matchedTerms.length);
-  const expanded = new Map();
   for (const { concept } of concepts) {
     for (const mention of vocabularyMentions(corpus, concept.id, { workId })) {
-      if (!eligible(mention.passage)) continue;
       if (!expanded.has(mention.passage.id)) expanded.set(mention.passage.id, { ...mention, conceptIds: [], spans: [] });
       const group = expanded.get(mention.passage.id);
       group.conceptIds.push(concept.id);
       group.spans.push({ conceptId: concept.id, start: mention.start, end: mention.end, quote: mention.quote });
     }
   }
+  const topicWords = new Set();
+  const glosses = [];
+  for (const { concept, via, querySpan } of concepts) {
+    const parts = wordSpans(querySpan).map(word => word.value);
+    for (const part of parts) topicWords.add(part);
+    if (via === 'editorial gloss') glosses.push({ conceptId: concept.id, parts });
+  }
+  for (const passage of corpus.passages.values()) {
+    if (!eligible(passage)) continue;
+    if (!contentTerms.length) continue;
+    scanned++;
+    // Cheap substring prefilter only; acceptance always requires whole tokens.
+    const folded = foldedPassageText(passage);
+    if (!contentTerms.some(term => folded.includes(term))) continue;
+    const words = wordSpans(passage.text);
+    const mentions = expanded.get(passage.id)?.spans || [];
+    const topics = glosses.length ? [...mentions] : mentions;
+    addGlossTopics(topics, glosses, words, passage.text);
+    const nearby = topics.length ? new Set() : undefined;
+    const matched = new Set();
+    let first;
+    for (const word of words) {
+      if (!termSet.has(word.value)) continue;
+      if (contentSet.has(word.value)) {
+        first ??= word;
+        if (!matched.has(word.value)) passageFrequency.set(word.value, (passageFrequency.get(word.value) || 0) + 1);
+        if (nearby && !nearby.has(word.value) && !topicWords.has(word.value) && topics.some(span =>
+          word.end >= span.start - CONTEXT_DISTANCE && word.start <= span.end + CONTEXT_DISTANCE)) nearby.add(word.value);
+      }
+      matched.add(word.value);
+    }
+    if (!first) continue;
+    if (matched.size === terms.length) fullMatches++;
+    const matchedTerms = terms.filter(term => matched.has(term));
+    ranks.set(passage.id, { topics: topics.length, nearby });
+    lexical.push({ passage, matchedTerms,
+      start: first.start, end: first.end, quote: passage.text.slice(first.start, first.end) });
+  }
+  // Round weights so equivalent term sets tie regardless of their order in the source.
+  // Less common words carry more weight. Negation is displayed but adds no ranking weight.
+  const weights = new Map([...passageFrequency].map(([term, frequency]) =>
+    [term, Math.round(1000 * (1 + Math.log2((scanned + 1) / (frequency + 1))))]));
+  for (const { passage, matchedTerms } of lexical) {
+    const rank = ranks.get(passage.id);
+    rank.context = rank.nearby ? [...rank.nearby].reduce((score, term) => score + weights.get(term), 0) : 0;
+    rank.coverage = matchedTerms.reduce((score, term) => score + (weights.get(term) || 0), 0);
+  }
+  function compareContext(a, b) {
+    const left = ranks.get(a.passage.id), right = ranks.get(b.passage.id);
+    return (right?.context || 0) - (left?.context || 0) || (right?.coverage || 0) - (left?.coverage || 0) ||
+      Number(Boolean(a.passage.structure?.headingLevel)) - Number(Boolean(b.passage.structure?.headingLevel));
+  }
+  // Stable ties retain corpus order. Ranking conveys no claim about a passage's authority or truth.
+  lexical.sort((a, b) => ranks.get(b.passage.id).topics - ranks.get(a.passage.id).topics || compareContext(a, b));
   const recognizedIds = new Set(concepts.map(({ concept }) => concept.id));
   const localReviews = [...reviews.values()].filter(record =>
     eligible(corpus.passages.get(record.passageId)) &&
     (recognizedIds.has(record.conceptId) || recognizedIds.has(record.targetConceptId)));
-  // Prefer passages covering more recognised concepts, retaining discovery order on ties.
-  const expansionRows = [...expanded.values()].sort((a, b) => b.conceptIds.length - a.conceptIds.length);
+  const expansionRows = [...expanded.values()].sort((a, b) => b.conceptIds.length - a.conceptIds.length || compareContext(a, b));
   const status = !contentTerms.length && !concepts.length ? 'no-terms'
     : lexical.length || expanded.size || localReviews.length ? 'candidates' : 'no-matches';
   return { terms, concepts, status, scanned, fullMatches,

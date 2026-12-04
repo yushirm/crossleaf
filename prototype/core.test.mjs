@@ -851,7 +851,7 @@ test('inquiry recognises the longest vocabulary phrase and explicitly labels glo
   assert.deepEqual(inquiryConcepts(corpus, 'Karmayogam'), []);
 });
 
-test('inquiry ranks literal text coverage, not title or locator matches, and preserves exact spans', () => {
+test('inquiry ranks passage text matches and preserves exact spans', () => {
   const corpus = withStudyVocabulary(vocabularyFixture());
   const result = retrieveInquiry(corpus, new Map(), 'What is Karma Yoga?');
   assert.equal(result.status, 'candidates');
@@ -868,6 +868,51 @@ test('inquiry ranks literal text coverage, not title or locator matches, and pre
   assert.deepEqual(scoped.expanded.map(row => row.passage.id), ['indic', 'joined']);
   assert.equal(scoped.scanned, 4);
   assert.equal(corpus.relationships.size, 0);
+});
+
+test('inquiry ranks an exact vocabulary topic and nearby context ahead of scattered words', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  corpus.passages.clear();
+  const passages = [
+    ['scattered', 'This invented note mentions karma and a chapter called yoga. It contains fruit, action and never.'],
+    ['distant', 'Karma Yoga. ' + 'A row of unrelated test labels. '.repeat(10) + 'Fruit and action.'],
+    ['nearby', 'Karma–Yoga appears beside fruit and action in this invented test note.'],
+    ['other-edition', 'Karma Yoga appears beside fruit and action in another test edition.']
+  ];
+  for (const [id, text] of passages) {
+    corpus.passages.set(id, { id, workId: id === 'other-edition' ? 'second' : 'demo', locator: id, text, conceptIds: [] });
+  }
+  const result = retrieveInquiry(corpus, new Map(), 'Does Karma Yoga never mention fruit and action?', { workId: 'demo' });
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['nearby', 'distant', 'scattered']);
+  assert.deepEqual(result.expanded.map(row => row.passage.id), ['nearby', 'distant']);
+  assert.deepEqual(result.lexical.find(row => row.passage.id === 'scattered').matchedTerms,
+    ['karma', 'yoga', 'never', 'fruit', 'action']);
+  assert.equal(result.expanded[0].quote, 'Karma–Yoga');
+  assert.equal(result.lexicalCount, 3);
+  assert.equal(result.expansionCount, 2);
+});
+
+test('literal gloss phrases guide text ranking without becoming vocabulary expansion evidence', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  corpus.passages.clear();
+  for (const [id, text] of [
+    ['separate', 'Sustained examples illustrate general practice and a steady rhythm.'],
+    ['phrase', 'Sustained practice appears as a label in these notes.']
+  ]) corpus.passages.set(id, { id, workId: 'demo', locator: id, text, conceptIds: [] });
+  const result = retrieveInquiry(corpus, new Map(), 'What about sustained practice and a steady rhythm?');
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['phrase', 'separate']);
+  assert.equal(result.expansionCount, 0);
+});
+
+test('inquiry weights less common content terms and keeps negation out of ranking', () => {
+  const corpus = withStudyVocabulary(vocabularyFixture());
+  corpus.passages.clear();
+  for (const [id, text] of [
+    ['common', 'Common label.'], ['negation', 'Common is never a new label.'], ['rare', 'Unusual marker.']
+  ]) corpus.passages.set(id, { id, workId: 'demo', locator: id, text, conceptIds: [] });
+  const result = retrieveInquiry(corpus, new Map(), 'common never unusual');
+  assert.deepEqual(result.lexical.map(row => row.passage.id), ['rare', 'common', 'negation']);
+  assert.deepEqual(result.lexical.at(-1).matchedTerms, ['common', 'never']);
 });
 
 test('inquiry abstains with no terms or matches and keeps private reviews separate', async () => {
