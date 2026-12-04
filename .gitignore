@@ -16,3 +16,9 @@ crossleaf-private-reviews*.json
 /prototype/node_modules/
 /prototype/test-results/
 /prototype/playwright-report/
+
+/.wrangler/
+/.dev.vars*
+/.env*
+crossleaf-hosting-approval*.json
+crossleaf-eligibility*.json
